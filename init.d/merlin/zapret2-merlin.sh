@@ -33,8 +33,8 @@ HOSTLIST_EXCLUDE="$ADDON_DIR/hosts-exclude.txt"
 # rules are then inserted BEFORE other bypass rules (e.g. zapret1) so they take effect.
 # empty = whole network, rules appended
 SCOPE_IP=
-# nfqws2 desync options. found by blockcheck2 on FlashFiber, 5/5 in router-local curl test; not yet validated for LAN clients
-NFQWS2_STRATEGY='--lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=fakedsplit:pos=midsld:tcp_ts=-1000'
+# nfqws2 desync options. default mirrors zapret1 (--dpi-desync=fake --dpi-desync-ttl=5): 7/7 in router-local curl test on FlashFiber
+NFQWS2_STRATEGY='--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5'
 EOF
 }
 
