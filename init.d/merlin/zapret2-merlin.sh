@@ -29,7 +29,7 @@ PKT_OUT=8
 PKT_IN=8
 # hostnames that must never be touched (one per line), optional
 HOSTLIST_EXCLUDE="$ADDON_DIR/hosts-exclude.txt"
-# test mode: set to an IP (e.g. the router WAN IP) to desync ONLY traffic from/to it.
+# test mode: set to an IP (router WAN IP for router-local traffic, or a LAN client IP) to desync ONLY traffic from/to it.
 # rules are then inserted BEFORE other bypass rules (e.g. zapret1) so they take effect.
 # empty = whole network, rules appended
 SCOPE_IP=
@@ -85,6 +85,7 @@ fw_add()
 	if [ -n "$SCOPE_IP" ]; then
 		ipt -I POSTROUTING 1 -o "$WAN_IF" -s "$SCOPE_IP" -p tcp -j $CHAIN_OUT
 		ipt -I INPUT 1 -i "$WAN_IF" -d "$SCOPE_IP" -p tcp -j $CHAIN_IN
+		ipt -I FORWARD 1 -i "$WAN_IF" -d "$SCOPE_IP" -p tcp -j $CHAIN_IN
 	else
 		ipt -A POSTROUTING -o "$WAN_IF" -p tcp -j $CHAIN_OUT
 		ipt -A INPUT -i "$WAN_IF" -p tcp -j $CHAIN_IN
