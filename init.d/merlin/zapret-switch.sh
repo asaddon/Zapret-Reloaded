@@ -42,6 +42,8 @@ apply()
 			z1_stop >/dev/null 2>&1
 			"$Z2" start
 			cron_add
+			# optional IP-block scanner (enable: touch $D/ipfix.enabled && ipfix-scan.sh cron-on)
+			[ -f "$D/ipfix.enabled" ] && "$D/ipfix-scan.sh" cron-on >/dev/null 2>&1
 			;;
 		z1)
 			cron_del
