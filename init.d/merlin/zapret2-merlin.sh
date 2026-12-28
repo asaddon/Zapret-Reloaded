@@ -9,9 +9,10 @@
 # - config: /jffs/addons/zapret2/config (created with defaults on first run)
 
 ADDON_DIR=/jffs/addons/zapret2
-CONFIG="$ADDON_DIR/config"
-PIDFILE=/tmp/nfqws2-merlin.pid
-CHAIN=ZAPRET2
+# env overrides allow a second, isolated instance (used for strategy testing)
+CONFIG="${ZAPRET2_CONFIG:-$ADDON_DIR/config}"
+PIDFILE="${ZAPRET2_PID:-/tmp/nfqws2-merlin.pid}"
+CHAIN="${ZAPRET2_CHAIN:-ZAPRET2}"
 
 write_default_config()
 {
