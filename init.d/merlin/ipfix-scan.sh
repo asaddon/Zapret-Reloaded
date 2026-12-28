@@ -19,6 +19,8 @@ QLOG_LINES=${QLOG_LINES:-6000}
 MAX_CANDIDATES=${MAX_CANDIDATES:-400}
 CONNECT_TIMEOUT=${CONNECT_TIMEOUT:-4}
 LOGFILE=${LOGFILE:-/opt/zapret/ipfix-scan.log}
+# one IP (or prefix ending in a dot, e.g. 47.236.) per line; '#' comments allowed
+IGNORE=${IGNORE:-/jffs/addons/zapret2/ipfix-ignore.txt}
 CONTROL_IP=${CONTROL_IP:-1.1.1.1}
 TMP=/tmp/ipfix.$$
 mkdir -p $TMP
@@ -147,7 +149,16 @@ awk -v T="$SYN_TIMEOUT" -v A="$MIN_AGE" '
 		age=T-$5
 		if((dp==443 || dp==80) && age>=A) print dst, src, dp, age
 	}' /proc/net/nf_conntrack \
-| grep -vE '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|169\.254\.|224\.|255\.)' > $TMP/stuck
+| grep -vE '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|169\.254\.|224\.|255\.)' > $TMP/stuck0
+
+if [ -s "$IGNORE" ]; then
+	# exact IPs and dotted prefixes from the ignore file
+	awk 'NR==FNR { sub(/#.*/, ""); gsub(/[ \t\r]/, ""); if ($0 != "") ign[++n] = $0; next }
+		{ for (i = 1; i <= n; i++) { l = length(ign[i]); if (substr(ign[i], l) == "." ? substr($1, 1, l) == ign[i] : $1 == ign[i]) next } print }' \
+		"$IGNORE" $TMP/stuck0 > $TMP/stuck
+else
+	cp $TMP/stuck0 $TMP/stuck
+fi
 
 if [ ! -s $TMP/stuck ]; then
 	[ -n "$VERBOSE" ] && echo "scan: no stuck TCP connections (SYN unanswered >= ${MIN_AGE}s)"
