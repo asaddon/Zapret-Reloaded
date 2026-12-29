@@ -28,8 +28,8 @@ check_env()
 	[ -n "$(nvram get buildno 2>/dev/null)" ] || die "this does not look like Asuswrt-Merlin"
 	[ "$(nvram get jffs2_scripts)" = 1 ] || die "enable 'Enable JFFS custom scripts and configs' in Administration > System, then reboot and retry"
 	[ -d /jffs ] && [ -w /jffs ] || die "/jffs is not writable"
-	command -v curl >/dev/null 2>&1 || die "curl not found"
-	command -v openssl >/dev/null 2>&1 || die "openssl not found (needed for checksum verification)"
+	which curl >/dev/null 2>&1 || die "curl not found"
+	which openssl >/dev/null 2>&1 || die "openssl not found (needed for checksum verification)"
 }
 
 # arm = 32-bit ARM userland, arm64 = 64-bit ARM userland.
