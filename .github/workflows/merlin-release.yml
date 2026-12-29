@@ -134,13 +134,14 @@ jobs:
           cp -r zapret2/init.d/merlin pkg/$P/
           cp -r zapret2/blockcheck2.sh zapret2/blockcheck2.d zapret2/common zapret2/config.default pkg/$P/
           cp zapret2/docs/LICENSE.txt pkg/$P/
-          tar -C pkg -cJf zapret2-merlin-$ARCH.tar.xz $P
+          tar -C pkg -czf zapret2-merlin-$ARCH.tar.gz $P
+          sha256sum zapret2-merlin-$ARCH.tar.gz > zapret2-merlin-$ARCH.tar.gz.sha256
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: zapret2-merlin-${{ matrix.arch }}
-          path: zapret2-merlin-*.tar.xz
+          path: zapret2-merlin-*.tar.gz*
           if-no-files-found: error
 
   release:
@@ -155,4 +156,4 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: zapret2-merlin-*.tar.xz
+          files: zapret2-merlin-*.tar.gz*

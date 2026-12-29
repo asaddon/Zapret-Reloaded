@@ -18,7 +18,7 @@ QLOG=${QLOG:-/opt/etc/AdGuardHome/data/querylog.json}
 QLOG_LINES=${QLOG_LINES:-6000}
 MAX_CANDIDATES=${MAX_CANDIDATES:-400}
 CONNECT_TIMEOUT=${CONNECT_TIMEOUT:-4}
-LOGFILE=${LOGFILE:-/opt/zapret/ipfix-scan.log}
+LOGFILE=${LOGFILE:-/tmp/ipfix-scan.log}
 # one IP (or prefix ending in a dot, e.g. 47.236.) per line; '#' comments allowed
 IGNORE=${IGNORE:-/jffs/addons/zapret2/ipfix-ignore.txt}
 CONTROL_IP=${CONTROL_IP:-1.1.1.1}

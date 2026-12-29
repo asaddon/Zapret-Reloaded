@@ -19,7 +19,7 @@ write_default_config()
 	mkdir -p "$ADDON_DIR"
 	cat >"$CONFIG" <<'EOF'
 # zapret2 on Merlin - settings
-ZAPRET_DIR=/opt/zapret/zapret2
+ZAPRET_DIR=$ADDON_DIR/engine
 QNUM=300
 DESYNC_MARK=0x60000000
 # empty = autodetect from nvram (ppp0 for PPPoE, else wan0 ifname)

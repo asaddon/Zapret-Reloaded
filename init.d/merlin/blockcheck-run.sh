@@ -5,8 +5,8 @@
 
 D=/jffs/addons/zapret2
 Z2=$D/zapret2-merlin.sh
-Z2DIR=/opt/zapret/zapret2
-LOG=/opt/zapret/blockcheck2-run2.log
+Z2DIR=$D/engine
+LOG=/tmp/blockcheck2-run.log
 SUMMARY=$D/blockcheck2-summary.txt
 STATUS=$D/blockcheck2-status.txt
 
