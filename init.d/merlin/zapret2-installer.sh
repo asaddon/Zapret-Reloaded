@@ -15,6 +15,7 @@ ADDON_DIR=/jffs/addons/zapret2
 ENGINE_DIR=$ADDON_DIR/engine
 SELF=$ADDON_DIR/zapret2-installer.sh
 CTL=$ADDON_DIR/zapret2-merlin.sh
+WEB=$ADDON_DIR/zapret2-web
 VERSION_FILE=$ADDON_DIR/version
 TAG="#zapret2#"
 TMP=/tmp/zapret2-install
@@ -88,6 +89,7 @@ hooks_remove()
 {
 	hook_remove services-start "$CTL boot"
 	hook_remove firewall-start "$CTL fwrules"
+	hook_remove services-start "$WEB start"
 }
 
 fetch_and_install()
@@ -122,22 +124,60 @@ fetch_and_install()
 	for i in nfq2 lua files blockcheck2.sh blockcheck2.d common config.default LICENSE.txt; do
 		[ -e "$src/$i" ] && cp -R "$src/$i" "$ENGINE_DIR/"
 	done
-	# merlin scripts live in the addon dir; user data (config, lists) is never overwritten
-	for i in zapret2-merlin.sh blockcheck-run.sh ipfix-scan.sh; do
-		[ -f "$src/merlin/$i" ] && { cp "$src/merlin/$i" "$ADDON_DIR/$i"; chmod +x "$ADDON_DIR/$i"; }
+	# merlin scripts live in the addon dir; user data (config, lists) is never overwritten.
+	# replace via temp file + mv so running scripts/binaries keep their old inode (no "text file busy",
+	# and this installer is not rewritten underneath the shell that is executing it)
+	for i in zapret2-merlin.sh blockcheck-run.sh ipfix-scan.sh zapret2-installer.sh; do
+		[ -f "$src/merlin/$i" ] && install_file "$src/merlin/$i" "$ADDON_DIR/$i"
 	done
-	[ -f "$src/merlin/zapret2-installer.sh" ] && cp "$src/merlin/zapret2-installer.sh" "$SELF"
-	chmod +x "$SELF" "$ENGINE_DIR/nfq2/nfqws2"
+	[ -f "$src/zapret2-web" ] && install_file "$src/zapret2-web" "$WEB"
+	chmod +x "$ENGINE_DIR/nfq2/nfqws2"
 	echo "$tag" > "$VERSION_FILE"
 	rm -rf "$TMP"
 
 	hook_add services-start "$CTL boot"
 	hook_add firewall-start "$CTL fwrules"
+	[ -x "$WEB" ] && hook_add services-start "$WEB start"
 	[ -d /opt/bin ] && ln -sf "$SELF" /opt/bin/zapret2
 
 	# first run writes the default config
 	"$CTL" status >/dev/null 2>&1
 	if [ "$was_running" = 1 ] || [ "$2" = start ]; then "$CTL" start; fi
+	web_setup
+}
+
+install_file()
+{
+	cp "$1" "$2.new" && chmod +x "$2.new" && mv -f "$2.new" "$2"
+}
+
+# dashboard: make sure a login exists, then (re)start it so a new binary is used
+web_setup()
+{
+	[ -x "$WEB" ] || return 0
+	if [ ! -f "$ADDON_DIR/web.json" ]; then
+		if [ -t 0 ]; then
+			say ""
+			say "Set a password for the web dashboard (user: admin, at least 6 characters)."
+			web_passwd_prompt || "$WEB" passwd --random admin
+		else
+			"$WEB" passwd --random admin
+		fi
+	fi
+	"$WEB" restart >/dev/null 2>&1
+	"$WEB" status
+}
+
+web_passwd_prompt()
+{
+	local a b
+	stty -echo 2>/dev/null
+	printf 'password: '; read -r a; echo
+	printf 'repeat:   '; read -r b; echo
+	stty echo 2>/dev/null
+	if [ -z "$a" ] || [ "$a" != "$b" ]; then say "passwords do not match or are empty, generating one"; return 1; fi
+	printf '%s\n' "$a" | "$WEB" passwd admin >/dev/null || return 1
+	say "dashboard password set"
 }
 
 do_install()
@@ -181,12 +221,13 @@ do_uninstall()
 	[ -x "$CTL" ] && "$CTL" stop temp >/dev/null 2>&1
 	[ -x "$ADDON_DIR/ipfix-scan.sh" ] && "$ADDON_DIR/ipfix-scan.sh" cron-off >/dev/null 2>&1
 	scan_running && kill "$(cat "$BC_PID")" 2>/dev/null
+	[ -x "$WEB" ] && "$WEB" stop >/dev/null 2>&1
 	hooks_remove
 	[ -L /opt/bin/zapret2 ] && rm -f /opt/bin/zapret2
 	if ask "Also delete your config and lists in $ADDON_DIR?"; then
 		rm -rf "$ADDON_DIR"
 	else
-		rm -rf "$ENGINE_DIR" "$VERSION_FILE" "$CTL" "$ADDON_DIR/blockcheck-run.sh" "$ADDON_DIR/ipfix-scan.sh"
+		rm -rf "$ENGINE_DIR" "$VERSION_FILE" "$CTL" "$WEB" "$ADDON_DIR/blockcheck-run.sh" "$ADDON_DIR/ipfix-scan.sh"
 	fi
 	say "zapret2 removed"
 }
@@ -341,10 +382,24 @@ strategy_menu()
 	fi
 }
 
+web_menu()
+{
+	[ -x "$WEB" ] || { say "dashboard not installed (update to the latest release)"; return 0; }
+	"$WEB" status
+	echo " 1) Set dashboard password   2) Restart dashboard   3) Stop dashboard"
+	printf '> '; read -r c
+	case "$c" in
+		1) web_passwd_prompt ;;
+		2) "$WEB" restart ;;
+		3) "$WEB" stop ;;
+	esac
+}
+
 do_status()
 {
 	say "version: $(installed_version)"
 	[ -x "$CTL" ] && "$CTL" status
+	[ -x "$WEB" ] && "$WEB" status
 }
 
 menu()
@@ -357,6 +412,7 @@ menu()
 		echo " 3) Stop           8) Update"
 		echo " 4) Restart        9) Uninstall"
 		echo " 5) Check a site"
+		echo " w) Web dashboard: password / status"
 		echo " e) Exit"
 		printf '> '; read -r c
 		case "$c" in
@@ -369,6 +425,7 @@ menu()
 			7) ${EDITOR:-vi} "$ADDON_DIR/config"; ask "Restart now?" && "$CTL" restart ;;
 			8) do_update ;;
 			9) do_uninstall; [ -d "$ADDON_DIR" ] || exit 0 ;;
+			w|W) web_menu ;;
 			e|E|q) exit 0 ;;
 		esac
 	done

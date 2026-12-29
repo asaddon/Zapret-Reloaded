@@ -1,0 +1,528 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+//go:embed all:ui/dist
+var uiFS embed.FS
+
+type server struct {
+	sess *sessionStore
+}
+
+func serve() error {
+	os.Setenv("PATH", "/sbin:/bin:/usr/sbin:/usr/bin:/opt/sbin:/opt/bin:"+os.Getenv("PATH"))
+	wc, err := loadWebConf()
+	if err != nil {
+		return fmt.Errorf("no login configured (%s): run 'zapret2-web passwd admin'", webConfPath())
+	}
+	s := &server{sess: newSessionStore()}
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("POST /api/login", s.login)
+	mux.HandleFunc("POST /api/logout", s.logout)
+	mux.HandleFunc("GET /api/me", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, map[string]any{"user": currentUser()}) }))
+
+	mux.HandleFunc("GET /api/status", s.auth(s.status))
+	mux.HandleFunc("POST /api/service/{action}", s.auth(s.service))
+	mux.HandleFunc("GET /api/settings", s.auth(s.getSettings))
+	mux.HandleFunc("PUT /api/settings", s.auth(s.putSettings))
+	mux.HandleFunc("GET /api/hostlist", s.auth(s.getHostlist))
+	mux.HandleFunc("PUT /api/hostlist", s.auth(s.putHostlist))
+
+	mux.HandleFunc("GET /api/scan", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, getScan()) }))
+	mux.HandleFunc("POST /api/scan", s.auth(s.postScan))
+	mux.HandleFunc("DELETE /api/scan", s.auth(s.deleteScan))
+	mux.HandleFunc("POST /api/strategy/apply", s.auth(s.applyStrategy))
+	mux.HandleFunc("POST /api/strategy/revert", s.auth(s.revertStrategy))
+	mux.HandleFunc("POST /api/strategy/test", s.auth(s.testStrategy))
+
+	mux.HandleFunc("POST /api/check", s.auth(s.check))
+	mux.HandleFunc("POST /api/ipfix", s.auth(s.ipfix))
+	mux.HandleFunc("GET /api/logs", s.auth(s.logs))
+	mux.HandleFunc("GET /api/update", s.auth(s.getUpdate))
+	mux.HandleFunc("POST /api/update", s.auth(s.postUpdate))
+	mux.HandleFunc("POST /api/password", s.auth(s.password))
+
+	sub, _ := fs.Sub(uiFS, "ui/dist")
+	files := http.FileServerFS(sub)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			http.NotFound(w, r)
+			return
+		}
+		// SPA: unknown paths serve index.html
+		if r.URL.Path != "/" {
+			if _, err := fs.Stat(sub, strings.TrimPrefix(r.URL.Path, "/")); err != nil {
+				r.URL.Path = "/"
+			}
+		}
+		if r.URL.Path == "/" {
+			w.Header().Set("Cache-Control", "no-cache")
+		} else {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			if serveGzipped(w, r, sub) {
+				return
+			}
+		}
+		files.ServeHTTP(w, r)
+	})
+
+	addr := net.JoinHostPort(listenHost(wc), strconv.Itoa(wc.Port))
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           securityHeaders(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      150 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	go func() {
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT)
+		<-ch
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
+	log.Printf("zapret2-web %s listening on http://%s", version, addr)
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		return err
+	}
+	return nil
+}
+
+func currentUser() string {
+	wc, _ := loadWebConf()
+	return wc.User
+}
+
+// gzip cache for js/css assets (compressed once, kept in memory)
+var (
+	gzMu    sync.Mutex
+	gzCache = map[string][]byte{}
+)
+
+func serveGzipped(w http.ResponseWriter, r *http.Request, sub fs.FS) bool {
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	ctype := ""
+	switch {
+	case strings.HasSuffix(name, ".js"):
+		ctype = "text/javascript; charset=utf-8"
+	case strings.HasSuffix(name, ".css"):
+		ctype = "text/css; charset=utf-8"
+	default:
+		return false
+	}
+	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		return false
+	}
+	gzMu.Lock()
+	data, ok := gzCache[name]
+	if !ok {
+		raw, err := fs.ReadFile(sub, name)
+		if err != nil {
+			gzMu.Unlock()
+			return false
+		}
+		var buf bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		_, _ = zw.Write(raw)
+		_ = zw.Close()
+		data = buf.Bytes()
+		gzCache[name] = data
+	}
+	gzMu.Unlock()
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Content-Encoding", "gzip")
+	w.Header().Set("Vary", "Accept-Encoding")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
+	return true
+}
+
+func securityHeaders(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		h.ServeHTTP(w, r)
+	})
+}
+
+// auth requires a session; state-changing requests also need the X-Z2 header,
+// which cross-site pages cannot send (CSRF protection on top of SameSite=Strict)
+func (s *server) auth(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(sessionCookie)
+		if err != nil || !s.sess.valid(c.Value) {
+			writeErr(w, http.StatusUnauthorized, "login required")
+			return
+		}
+		if r.Method != http.MethodGet && r.Header.Get("X-Z2") != "1" {
+			writeErr(w, http.StatusForbidden, "missing X-Z2 header")
+			return
+		}
+		h(w, r)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func readBody(r *http.Request, v any) error {
+	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v)
+}
+
+// ---- handlers ----
+
+func (s *server) login(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if s.sess.blocked(ip) {
+		writeErr(w, http.StatusTooManyRequests, "too many attempts, wait 30 seconds")
+		return
+	}
+	if r.Header.Get("X-Z2") != "1" {
+		writeErr(w, http.StatusForbidden, "missing X-Z2 header")
+		return
+	}
+	var req struct{ User, Password string }
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	wc, err := loadWebConf()
+	if err != nil || !wc.check(req.User, req.Password) {
+		s.sess.fail(ip)
+		time.Sleep(500 * time.Millisecond)
+		writeErr(w, http.StatusUnauthorized, "wrong username or password")
+		return
+	}
+	s.sess.ok(ip)
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: s.sess.create(), Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	writeJSON(w, map[string]any{"user": wc.User})
+}
+
+func (s *server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		s.sess.drop(c.Value)
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *server) password(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Current, New string }
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	wc, err := loadWebConf()
+	if err != nil || !wc.check(wc.User, req.Current) {
+		writeErr(w, http.StatusForbidden, "current password is wrong")
+		return
+	}
+	if len(req.New) < 6 {
+		writeErr(w, http.StatusBadRequest, "new password must be at least 6 characters")
+		return
+	}
+	wc.setPassword(req.New)
+	if err := saveWebConf(wc); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.sess.dropAll()
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *server) status(w http.ResponseWriter, r *http.Request) {
+	st, err := getStatus()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, st)
+}
+
+func (s *server) service(w http.ResponseWriter, r *http.Request) {
+	out, err := serviceAction(r.PathValue("action"))
+	if err != nil && out == "" {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": err == nil, "output": out})
+}
+
+var editableKeys = []string{"PORTS_TCP", "PKT_OUT", "PKT_IN", "WAN_IF", "SCOPE_IP", "NFQWS2_STRATEGY"}
+
+func (s *server) getSettings(w http.ResponseWriter, r *http.Request) {
+	c, err := readConfig()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	res := map[string]string{}
+	for _, k := range editableKeys {
+		res[k] = c[k]
+	}
+	writeJSON(w, res)
+}
+
+func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Values  map[string]string `json:"values"`
+		Restart bool              `json:"restart"`
+	}
+	if readBody(r, &req) != nil || len(req.Values) == 0 {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := validateSettings(req.Values); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	configMu.Lock()
+	_ = backupConfig()
+	err := setConfig(req.Values)
+	if err != nil {
+		_ = restoreConfig()
+	}
+	configMu.Unlock()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := ""
+	if req.Restart {
+		out, _ = serviceAction("restart")
+	}
+	writeJSON(w, map[string]any{"ok": true, "output": out})
+}
+
+func hostlistPath() (string, error) {
+	c, err := readConfig()
+	if err != nil {
+		return "", err
+	}
+	pth := c["HOSTLIST_EXCLUDE"]
+	if pth == "" {
+		pth = p("hosts-exclude.txt")
+	}
+	return pth, nil
+}
+
+func (s *server) getHostlist(w http.ResponseWriter, r *http.Request) {
+	pth, err := hostlistPath()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	b, _ := os.ReadFile(pth)
+	writeJSON(w, map[string]string{"path": pth, "content": string(b)})
+}
+
+func (s *server) putHostlist(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Content string `json:"content"`
+		Restart bool   `json:"restart"`
+	}
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	pth, err := hostlistPath()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var clean []string
+	for _, l := range strings.Split(strings.ReplaceAll(req.Content, "\r", ""), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			clean = append(clean, l)
+		}
+	}
+	data := strings.Join(clean, "\n")
+	if data != "" {
+		data += "\n"
+	}
+	if b, err := os.ReadFile(pth); err == nil {
+		_ = os.WriteFile(pth+".prev", b, 0644)
+	}
+	if err := os.WriteFile(pth, []byte(data), 0644); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := ""
+	if req.Restart {
+		out, _ = serviceAction("restart")
+	}
+	writeJSON(w, map[string]any{"ok": true, "lines": len(clean), "output": out})
+}
+
+func (s *server) postScan(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Domains string }
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := startScan(req.Domains); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, getScan())
+}
+
+func (s *server) deleteScan(w http.ResponseWriter, r *http.Request) {
+	if err := cancelScan(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *server) applyStrategy(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Strategy string }
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if _, ok := runningPid(bcPidFile()); ok {
+		writeErr(w, http.StatusConflict, "a scan is running, wait for it to finish")
+		return
+	}
+	res, err := applyStrategy(strings.TrimSpace(req.Strategy))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "results": res})
+}
+
+func (s *server) revertStrategy(w http.ResponseWriter, r *http.Request) {
+	if err := revertStrategy(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *server) testStrategy(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Domains string }
+	_ = readBody(r, &req)
+	d := strings.Fields(req.Domains)
+	if len(d) == 0 {
+		d = strings.Fields(scanDomains())
+	}
+	for _, x := range d {
+		if !reHost.MatchString(x) {
+			writeErr(w, http.StatusBadRequest, "invalid domain: "+x)
+			return
+		}
+	}
+	if len(d) > 10 {
+		d = d[:10]
+	}
+	writeJSON(w, map[string]any{"results": testSites(d)})
+}
+
+func (s *server) check(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Domain string }
+	if readBody(r, &req) != nil || !reHost.MatchString(strings.TrimSpace(req.Domain)) {
+		writeErr(w, http.StatusBadRequest, "enter a valid domain, e.g. example.com")
+		return
+	}
+	out, err := run(120*time.Second, "sh", p("ipfix-scan.sh"), "check", strings.TrimSpace(req.Domain))
+	writeJSON(w, map[string]any{"ok": err == nil, "output": out})
+}
+
+func (s *server) ipfix(w http.ResponseWriter, r *http.Request) {
+	var req struct{ On bool }
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	arg := "off"
+	if req.On {
+		arg = "on"
+	}
+	out, err := run(15*time.Second, "sh", p("ipfix-scan.sh"), arg)
+	writeJSON(w, map[string]any{"ok": err == nil, "output": out})
+}
+
+func (s *server) logs(w http.ResponseWriter, r *http.Request) {
+	var lines []string
+	switch r.URL.Query().Get("src") {
+	case "scan":
+		lines = tailLines(bcLog(), 300)
+	case "ipfix":
+		lines = tailLines("/tmp/ipfix-scan.log", 300)
+	case "update":
+		lines = tailLines(updateLogFile(), 300)
+	default:
+		all := tailLines("/tmp/syslog.log", 3000)
+		for _, l := range all {
+			if strings.Contains(l, "zapret2") || strings.Contains(l, "nfqws2") {
+				lines = append(lines, l)
+			}
+		}
+		if len(lines) > 300 {
+			lines = lines[len(lines)-300:]
+		}
+	}
+	if lines == nil {
+		lines = []string{}
+	}
+	writeJSON(w, map[string]any{"lines": lines})
+}
+
+func (s *server) getUpdate(w http.ResponseWriter, r *http.Request) {
+	st := map[string]any{"installed": "", "running": false}
+	if b, err := os.ReadFile(p("version")); err == nil {
+		st["installed"] = strings.TrimSpace(string(b))
+	}
+	_, st["running"] = runningPid(updatePidFile())
+	st["log"] = tailLines(updateLogFile(), 40)
+	if r.URL.Query().Get("check") == "1" {
+		latest, err := latestRelease()
+		st["latest"] = latest
+		if err != nil {
+			st["error"] = err.Error()
+		}
+	}
+	writeJSON(w, st)
+}
+
+func (s *server) postUpdate(w http.ResponseWriter, r *http.Request) {
+	if err := startUpdate(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}

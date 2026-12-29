@@ -122,6 +122,38 @@ jobs:
           LDFLAGS="-L$DEPS_DIR/lib $LDFLAGS" \
           make -C zapret2 CFLAGS_PIC= LDFLAGS_PIE=-static LUA_JIT=1 LUA_CFLAGS="$LCFLAGS" LUA_LIB="$LLIB" -j$(nproc)
 
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: zapret2/merlin-web/ui/package-lock.json
+
+      - name: Build dashboard UI
+        working-directory: zapret2/merlin-web/ui
+        run: npm ci --no-audit --no-fund && npm run build
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: zapret2/merlin-web/go.mod
+
+      - name: Build dashboard binary
+        working-directory: zapret2/merlin-web
+        env:
+          ARCH: ${{ matrix.arch }}
+          CGO_ENABLED: 0
+          GOOS: linux
+        run: |
+          case "$ARCH" in
+            arm)   export GOARCH=arm GOARM=7 ;;
+            arm64) export GOARCH=arm64 ;;
+          esac
+          go vet ./...
+          go build -trimpath -ldflags "-s -w -X main.version=${{ github.ref_name }}" -o zapret2-web .
+          file zapret2-web
+
       - name: Package
         env:
           ARCH: ${{ matrix.arch }}
@@ -130,6 +162,7 @@ jobs:
           P=zapret2-merlin
           mkdir -p pkg/$P/nfq2
           cp zapret2/binaries/my/nfqws2 pkg/$P/nfq2/
+          cp zapret2/merlin-web/zapret2-web pkg/$P/
           cp -r zapret2/lua zapret2/files pkg/$P/
           cp -r zapret2/init.d/merlin pkg/$P/
           cp -r zapret2/blockcheck2.sh zapret2/blockcheck2.d zapret2/common zapret2/config.default pkg/$P/
