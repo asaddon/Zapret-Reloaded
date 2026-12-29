@@ -123,37 +123,57 @@ daemon_stop()
 	rm -f "$PIDFILE"
 }
 
+DISABLED="$ADDON_DIR/disabled"
+
+init_chains() { CHAIN_OUT=${CHAIN}_OUT; CHAIN_IN=${CHAIN}_IN; }
+
+do_start()
+{
+	load_config; init_chains
+	daemon_start && fw_add && log "started (wan=$WAN_IF queue=$QNUM)"
+	# optional site-failure scanner schedule (see ipfix-scan.sh on|off)
+	[ -f "$ADDON_DIR/ipfix.enabled" ] && [ -x "$ADDON_DIR/ipfix-scan.sh" ] && "$ADDON_DIR/ipfix-scan.sh" cron-on >/dev/null 2>&1
+}
+
 case "$1" in
 	start)
-		load_config
-		CHAIN_OUT=${CHAIN}_OUT; CHAIN_IN=${CHAIN}_IN
-		daemon_start && fw_add && log "started (wan=$WAN_IF queue=$QNUM)"
+		# explicit start: clears the 'disabled' flag
+		rm -f "$DISABLED"
+		do_start
+		;;
+	boot)
+		# for boot / firewall-start hooks: start unless the user stopped it on purpose
+		[ -f "$DISABLED" ] && exit 0
+		do_start
 		;;
 	fwrules)
-		# called from firewall-start: re-add rules only if daemon is running
-		load_config
-		CHAIN_OUT=${CHAIN}_OUT; CHAIN_IN=${CHAIN}_IN
+		# re-add firewall rules only if the daemon is running
+		load_config; init_chains
 		is_running && fw_add
 		;;
 	stop)
-		load_config
-		CHAIN_OUT=${CHAIN}_OUT; CHAIN_IN=${CHAIN}_IN
+		# explicit stop: stays stopped across boots and firewall restarts until 'start'
+		# 'stop temp' does not set the flag (used by maintenance scripts)
+		load_config; init_chains
 		fw_remove
 		daemon_stop
+		[ "$2" = temp ] || { mkdir -p "$ADDON_DIR"; touch "$DISABLED"; }
 		log "stopped"
 		;;
 	restart)
-		"$0" stop
+		"$0" stop temp
 		"$0" start
 		;;
 	status)
-		load_config
-		CHAIN_OUT=${CHAIN}_OUT; CHAIN_IN=${CHAIN}_IN
+		load_config; init_chains
 		if is_running; then echo "nfqws2: running (pid $(cat "$PIDFILE"))"; else echo "nfqws2: stopped"; fi
-		ipt -S $CHAIN_OUT 2>/dev/null || echo "firewall: no rules"
+		[ -f "$DISABLED" ] && echo "autostart: DISABLED (run '$0 start' to re-enable)" || echo "autostart: enabled"
+		echo "firewall rules: $({ ipt -S $CHAIN_OUT; ipt -S $CHAIN_IN; } 2>/dev/null | grep -c NFQUEUE) queue rule(s), queue $QNUM, wan $WAN_IF"
+		echo "strategy: $NFQWS2_STRATEGY"
+		cru l 2>/dev/null | grep -q ipfix && echo "site scanner: scheduled" || echo "site scanner: off (ipfix-scan.sh check <domain> to test a site)"
 		;;
 	*)
-		echo "Usage: $0 {start|stop|restart|status|fwrules}"
+		echo "Usage: $0 {start|stop|restart|status|boot|fwrules}"
 		exit 1
 		;;
 esac

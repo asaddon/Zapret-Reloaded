@@ -4,7 +4,7 @@
 # Env overrides: DOMAINS, CAP_SECONDS, SCANLEVEL
 
 D=/jffs/addons/zapret2
-SW=$D/zapret-switch.sh
+Z2=$D/zapret2-merlin.sh
 Z2DIR=/opt/zapret/zapret2
 LOG=/opt/zapret/blockcheck2-run2.log
 SUMMARY=$D/blockcheck2-summary.txt
@@ -14,30 +14,32 @@ DOMAINS=${DOMAINS:-"pornhub.com xvideos.com xnxx.com"}
 CAP_SECONDS=${CAP_SECONDS:-12600}
 SCANLEVEL=${SCANLEVEL:-veryquick}
 
-PREV_MODE=$(cat $D/mode 2>/dev/null || echo z1)
-[ "$PREV_MODE" = off ] && PREV_MODE=z1
+# remember whether zapret2 was meant to be running
+if [ -f $D/disabled ]; then WAS_ON=0; else WAS_ON=1; fi
 
 say() { echo "$(date '+%F %T') $*" >> $STATUS; }
 
 restore()
 {
 	killall nfqws2 2>/dev/null
-	say "restoring mode $PREV_MODE"
-	echo "$PREV_MODE" > $D/mode
-	$SW apply >> $STATUS 2>&1
-	say "restored: $($SW status | tr '\n' ' ')"
+	if [ $WAS_ON = 1 ]; then
+		say "restoring zapret2"
+		$Z2 start >> $STATUS 2>&1
+	else
+		say "zapret2 was disabled before the scan, leaving it stopped"
+	fi
+	say "state: $($Z2 status | head -2 | tr '\n' ' ')"
 }
 trap restore EXIT
 
 : > $STATUS
-say "start. domains=$DOMAINS cap=${CAP_SECONDS}s scanlevel=$SCANLEVEL prev_mode=$PREV_MODE"
+say "start. domains=$DOMAINS cap=${CAP_SECONDS}s scanlevel=$SCANLEVEL zapret2_was_on=$WAS_ON"
 
 # blockcheck2 needs 'id' which Merlin lacks
 mkdir -p /tmp/shim && printf '#!/bin/sh\necho 0\n' > /tmp/shim/id && chmod +x /tmp/shim/id
 export PATH=/tmp/shim:$PATH
 
-echo off > $D/mode
-$SW apply >> $STATUS 2>&1
+$Z2 stop temp >> $STATUS 2>&1
 sleep 2
 
 cd $Z2DIR || exit 1
