@@ -6,7 +6,7 @@
 #     https://raw.githubusercontent.com/asaddon/Zapret-Reloaded/merlin-support/init.d/merlin/zapret2-installer.sh \
 #     -o /jffs/addons/zapret2/zapret2-installer.sh && sh /jffs/addons/zapret2/zapret2-installer.sh install
 #
-# Usage: zapret2-installer.sh {install|update|uninstall|status|menu}
+# Usage: zapret2-installer.sh {install|update|uninstall|status|strategy {scan|status|pick}|menu}
 # After install, run "zapret2" (symlink in /opt/bin if Entware is present) or this script with no args for the menu.
 
 REPO="asaddon/Zapret-Reloaded"
@@ -147,8 +147,19 @@ do_install()
 		say "already installed ($(installed_version)); use 'update' to upgrade"
 		return 0
 	fi
+	local fresh=1
+	[ -f "$ADDON_DIR/config" ] && fresh=0
 	fetch_and_install "" start
 	say "installed $(installed_version) and started. Run 'sh $SELF' for the menu."
+	if [ "$fresh" = 1 ]; then
+		say ""
+		say "zapret2 is using a default strategy tuned for one ISP; it may not work on yours."
+		if [ -t 0 ] && ask "Scan for the best strategy for your connection now?"; then
+			strategy_scan
+		else
+			say "You can scan any time: menu > Find best strategy"
+		fi
+	fi
 }
 
 do_update()
@@ -169,6 +180,7 @@ do_uninstall()
 	ask "Remove zapret2 and its firewall rules?" || return 0
 	[ -x "$CTL" ] && "$CTL" stop temp >/dev/null 2>&1
 	[ -x "$ADDON_DIR/ipfix-scan.sh" ] && "$ADDON_DIR/ipfix-scan.sh" cron-off >/dev/null 2>&1
+	scan_running && kill "$(cat "$BC_PID")" 2>/dev/null
 	hooks_remove
 	[ -L /opt/bin/zapret2 ] && rm -f /opt/bin/zapret2
 	if ask "Also delete your config and lists in $ADDON_DIR?"; then
@@ -177,6 +189,156 @@ do_uninstall()
 		rm -rf "$ENGINE_DIR" "$VERSION_FILE" "$CTL" "$ADDON_DIR/blockcheck-run.sh" "$ADDON_DIR/ipfix-scan.sh"
 	fi
 	say "zapret2 removed"
+}
+
+# ---------- strategy finder (wraps blockcheck-run.sh) ----------
+BC_PID=/tmp/zapret2-blockcheck.pid
+BC_SUMMARY=$ADDON_DIR/blockcheck2-summary.txt
+BC_STATUS=$ADDON_DIR/blockcheck2-status.txt
+SCAN_DOMAINS_FILE=$ADDON_DIR/scan-domains
+DEFAULT_DOMAINS="pornhub.com xvideos.com xnxx.com"
+TAB=$(printf '\t')
+
+scan_running() { [ -f "$BC_PID" ] && kill -0 "$(cat "$BC_PID")" 2>/dev/null; }
+
+scan_domains()
+{
+	local d
+	d=$(cat "$SCAN_DOMAINS_FILE" 2>/dev/null)
+	[ -n "$d" ] && echo "$d" || echo "$DEFAULT_DOMAINS"
+}
+
+strategy_scan()
+{
+	if scan_running; then say "a scan is already running"; strategy_status; return 0; fi
+	[ -x "$ADDON_DIR/blockcheck-run.sh" ] || die "blockcheck-run.sh missing, reinstall"
+	local d last
+	last=$(scan_domains)
+	if [ -t 0 ]; then
+		echo "Sites that are blocked by your ISP, space separated"
+		printf '[%s]: ' "$last"; read -r d
+	fi
+	[ -n "$d" ] || d="$last"
+	echo "$d" > "$SCAN_DOMAINS_FILE"
+	say "The scan turns the bypass OFF while it runs and takes about 15-20 minutes per site."
+	say "It keeps running if you close SSH. zapret2 is restored automatically when it ends."
+	if [ -t 0 ]; then ask "Start the scan now?" || return 0; fi
+	rm -f "$BC_SUMMARY"
+	DOMAINS="$d" nohup sh "$ADDON_DIR/blockcheck-run.sh" >/dev/null 2>&1 &
+	sleep 2
+	say "scan started. Check it later from the menu (Find best strategy) or: sh $SELF strategy status"
+}
+
+strategy_status()
+{
+	if scan_running; then
+		say "scan running (pid $(cat "$BC_PID")):"
+		tail -n 3 "$BC_STATUS" 2>/dev/null
+	elif [ -s "$BC_SUMMARY" ]; then
+		say "last scan finished: $(tail -n 1 "$BC_STATUS" 2>/dev/null | cut -c1-19)"
+		say "$(strategy_candidates | wc -l) candidate strategies. Pick one with: sh $SELF strategy pick"
+	else
+		say "no scan results yet"
+	fi
+}
+
+# prints up to 10 lines: score<TAB>coverage<TAB>strategy, best first.
+# Ranks by total successes across tests (tls12/tls13 x sites); ties keep blockcheck's order.
+strategy_candidates()
+{
+	[ -s "$BC_SUMMARY" ] || return 0
+	awk '
+	function add(s, t, k, n,   i) {
+		if (!(s in idx)) { idx[s] = ++N; str[N] = s }
+		i = idx[s]; score[i] += k
+		desc[i] = desc[i] (desc[i] != "" ? ", " : "") t " " k "/" n
+	}
+	{ gsub(/\r/, "") }
+	/^\* COVERAGE/ { cov = 1; next }
+	cov && $0 == "" { cov = 0; next }
+	/ : nfqws2 / {
+		s = $0; sub(/.* : nfqws2 /, "", s)
+		t = ""; if (match($0, /curl_test_[a-z0-9_]+/)) { t = substr($0, RSTART + 10, RLENGTH - 10); sub(/^https_/, "", t) }
+		if (cov && match($0, /^[0-9]+\/[0-9]+ /)) {
+			split(substr($0, 1, RLENGTH - 1), a, "/"); add(s, t, a[1], a[2]); have = 1
+		} else if (!cov && !/^\* /) {
+			k = s SUBSEP t; if (!(k in fb)) order[++F] = k; fb[k]++
+		}
+	}
+	END {
+		if (!have) for (j = 1; j <= F; j++) { split(order[j], p, SUBSEP); add(p[1], p[2], fb[order[j]], "?") }
+		for (i = 1; i <= N; i++) print score[i] "\t" i "\t" desc[i] "\t" str[i]
+	}' "$BC_SUMMARY" | sort -t "$TAB" -k1,1nr -k2,2n | head -n 10 | cut -f1,3,4
+}
+
+current_strategy() { ( . "$ADDON_DIR/config" 2>/dev/null; echo "$NFQWS2_STRATEGY" ); }
+
+test_sites()
+{
+	# prints per-site result, returns 0 if at least one site answered
+	local d code ok=1
+	for d in $(scan_domains); do
+		code=$(curl -s -o /dev/null -m 8 -w '%{http_code}' "https://$d" 2>/dev/null)
+		[ -n "$code" ] && [ "$code" != 000 ] && { ok=0; say "  $d: OK ($code)"; } || say "  $d: FAILED"
+	done
+	return $ok
+}
+
+apply_strategy()
+{
+	local cfg=$ADDON_DIR/config tmp=/tmp/zapret2-cfg.$$ q
+	cp -p "$cfg" "$cfg.prev"
+	# single-quote the value so it is stored verbatim (strategies contain quotes, # and <)
+	q=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+	grep -v '^NFQWS2_STRATEGY=' "$cfg" > "$tmp"
+	printf "NFQWS2_STRATEGY='%s'\n" "$q" >> "$tmp"
+	cat "$tmp" > "$cfg"; rm -f "$tmp"
+	[ "$(current_strategy)" = "$1" ] || { cp -p "$cfg.prev" "$cfg"; die "failed to write strategy to config, restored previous config"; }
+	"$CTL" restart >/dev/null 2>&1
+	sleep 2
+	say "testing with the new strategy:"
+	if test_sites; then
+		say "strategy applied (previous config saved as $cfg.prev)"
+	else
+		say "no test site worked with this strategy"
+		if ask "Restore the previous strategy?"; then
+			cp -p "$cfg.prev" "$cfg"; "$CTL" restart >/dev/null 2>&1; say "previous strategy restored"
+		fi
+	fi
+}
+
+strategy_pick()
+{
+	if scan_running; then strategy_status; return 0; fi
+	[ -s "$BC_SUMMARY" ] || { say "no scan results yet, run a scan first"; return 0; }
+	local list=/tmp/zapret2-cand.$$ n=0 c strat score desc
+	strategy_candidates > "$list"
+	[ -s "$list" ] || { rm -f "$list"; say "the scan found no working strategy for your sites"; return 0; }
+	echo "Current strategy:"
+	echo "  $(current_strategy)"
+	echo "Strategies that worked in the scan (best first):"
+	while IFS="$TAB" read -r score desc strat; do
+		n=$((n+1)); echo " $n) [$desc]"; echo "    $strat"
+	done < "$list"
+	printf 'Pick a number (Enter = keep current): '; read -r c
+	case "$c" in ''|*[!0-9]*) rm -f "$list"; say "kept current strategy"; return 0 ;; esac
+	[ "$c" -ge 1 ] && [ "$c" -le "$n" ] || { rm -f "$list"; say "invalid choice"; return 0; }
+	strat=$(sed -n "${c}p" "$list" | cut -f3)
+	rm -f "$list"
+	apply_strategy "$strat"
+}
+
+strategy_menu()
+{
+	if scan_running; then strategy_status; return 0; fi
+	if [ -s "$BC_SUMMARY" ]; then
+		echo " 1) Pick a strategy from the last scan"
+		echo " 2) Run a new scan"
+		printf '> '; read -r c
+		case "$c" in 1) strategy_pick ;; 2) strategy_scan ;; esac
+	else
+		strategy_scan
+	fi
 }
 
 do_status()
@@ -190,10 +352,11 @@ menu()
 	while :; do
 		echo
 		echo "zapret2 for Merlin  [$(installed_version)]"
-		echo " 1) Status         5) Check a site (ipfix-scan check)"
-		echo " 2) Start          6) Edit config"
-		echo " 3) Stop           7) Update"
-		echo " 4) Restart        8) Uninstall"
+		echo " 1) Status         6) Find best strategy"
+		echo " 2) Start          7) Edit config"
+		echo " 3) Stop           8) Update"
+		echo " 4) Restart        9) Uninstall"
+		echo " 5) Check a site"
 		echo " e) Exit"
 		printf '> '; read -r c
 		case "$c" in
@@ -202,9 +365,10 @@ menu()
 			3) "$CTL" stop ;;
 			4) "$CTL" restart ;;
 			5) printf 'domain: '; read -r d; "$ADDON_DIR/ipfix-scan.sh" check "$d" ;;
-			6) ${EDITOR:-vi} "$ADDON_DIR/config"; ask "Restart now?" && "$CTL" restart ;;
-			7) do_update ;;
-			8) do_uninstall; [ -d "$ADDON_DIR" ] || exit 0 ;;
+			6) strategy_menu ;;
+			7) ${EDITOR:-vi} "$ADDON_DIR/config"; ask "Restart now?" && "$CTL" restart ;;
+			8) do_update ;;
+			9) do_uninstall; [ -d "$ADDON_DIR" ] || exit 0 ;;
 			e|E|q) exit 0 ;;
 		esac
 	done
@@ -215,6 +379,13 @@ case "$1" in
 	update)    do_update ;;
 	uninstall) do_uninstall ;;
 	status)    do_status ;;
+	strategy)
+		case "$2" in
+			scan)   strategy_scan ;;
+			status) strategy_status ;;
+			pick)   strategy_pick ;;
+			*)      echo "Usage: $0 strategy {scan|status|pick}"; exit 1 ;;
+		esac ;;
 	menu|"")   if [ -n "$(installed_version)" ]; then menu; else do_install; fi ;;
-	*)         echo "Usage: $0 {install|update|uninstall|status|menu}"; exit 1 ;;
+	*)         echo "Usage: $0 {install|update|uninstall|status|strategy|menu}"; exit 1 ;;
 esac

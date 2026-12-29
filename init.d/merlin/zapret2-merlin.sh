@@ -34,8 +34,9 @@ HOSTLIST_EXCLUDE="$ADDON_DIR/hosts-exclude.txt"
 # rules are then inserted BEFORE other bypass rules (e.g. zapret1) so they take effect.
 # empty = whole network, rules appended
 SCOPE_IP=
-# nfqws2 desync options. default mirrors zapret1 (--dpi-desync=fake --dpi-desync-ttl=5): 7/7 in router-local curl test on FlashFiber
-NFQWS2_STRATEGY='--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5'
+# nfqws2 desync options. default = fake packets with TTL 5 for TLS and HTTP (tuned on FlashFiber, PK).
+# Other ISPs: use the installer menu > 'Find best strategy' to scan for one that works for you.
+NFQWS2_STRATEGY='--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5 --payload=http_req --lua-desync=fake:blob=fake_default_http:ip_ttl=5'
 EOF
 }
 
@@ -106,13 +107,17 @@ daemon_start()
 	[ -x "$NFQWS2" ] || { log "nfqws2 not found under $ZAPRET_DIR"; return 1; }
 	local excl=
 	[ -s "$HOSTLIST_EXCLUDE" ] && excl="--hostlist-exclude=$HOSTLIST_EXCLUDE"
-	# NFQWS2_STRATEGY is intentionally word-split
+	# NFQWS2_STRATEGY is intentionally word-split (globbing off so * ? [ stay literal)
+	set -f
 	# shellcheck disable=SC2086
 	"$NFQWS2" --daemon --pidfile="$PIDFILE" --uid=1:1 --chdir=/tmp \
 		--qnum="$QNUM" --fwmark="$DESYNC_MARK" \
 		--lua-init=@"$ZAPRET_DIR/lua/zapret-lib.lua" \
 		--lua-init=@"$ZAPRET_DIR/lua/zapret-antidpi.lua" \
 		$excl $NFQWS2_STRATEGY
+	local rc=$?
+	set +f
+	return $rc
 }
 
 daemon_stop()

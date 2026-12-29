@@ -30,7 +30,11 @@ restore()
 	fi
 	say "state: $($Z2 status | head -2 | tr '\n' ' ')"
 }
-trap restore EXIT
+PIDFILE=/tmp/zapret2-blockcheck.pid
+if [ -f $PIDFILE ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; then echo "scan already running"; exit 1; fi
+echo $$ > $PIDFILE
+trap 'restore; rm -f $PIDFILE' EXIT
+trap 'kill $BC 2>/dev/null; exit 1' INT TERM HUP
 
 : > $STATUS
 say "start. domains=$DOMAINS cap=${CAP_SECONDS}s scanlevel=$SCANLEVEL zapret2_was_on=$WAS_ON"
@@ -62,10 +66,10 @@ while kill -0 $BC 2>/dev/null; do
 done
 
 say "blockcheck2 ended after ${waited}s"
-sed -n '/SUMMARY/,$p' "$LOG" | cut -c1-300 > $SUMMARY
+sed -n '/SUMMARY/,$p' "$LOG" > $SUMMARY
 if [ ! -s $SUMMARY ]; then
 	# no summary (killed early): keep the list of working strategies seen so far
 	{ echo "NO SUMMARY (scan incomplete). working strategies seen so far:"
-	  grep -A1 '^!!!!! AVAILABLE' "$LOG" | grep '^- curl' | cut -c1-300; } > $SUMMARY
+	  grep -A1 '^!!!!! AVAILABLE' "$LOG" | grep '^- curl'; } > $SUMMARY
 fi
 say "summary written to $SUMMARY ($(wc -l < $SUMMARY) lines)"
