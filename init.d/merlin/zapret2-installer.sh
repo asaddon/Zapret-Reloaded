@@ -52,22 +52,42 @@ latest_tag()
 
 installed_version() { cat "$VERSION_FILE" 2>/dev/null; }
 
+# Hook handling only ever ADDS one exact line, and on removal deletes only that exact line.
+# Every other line of the user's /jffs/scripts files is left byte-for-byte untouched.
 hook_add()
 {
-	# $1 = hook file, $2 = command line
-	local f=/jffs/scripts/$1
-	[ -f "$f" ] || { printf '#!/bin/sh\n\n' > "$f"; }
+	# $1 = hook file name, $2 = command
+	local f=/jffs/scripts/$1 line="$2 $TAG"
+	if [ ! -f "$f" ]; then
+		printf '#!/bin/sh\n\n' > "$f"
+	elif grep -qxF "$line" "$f"; then
+		chmod +x "$f"
+		return 0
+	else
+		# keep a one-time backup of the original
+		[ -f "$f.zapret2.bak" ] || cp -p "$f" "$f.zapret2.bak"
+		# make sure we do not glue our line onto an unterminated last line
+		[ -n "$(tail -c1 "$f")" ] && printf '\n' >> "$f"
+		grep -q '^[[:space:]]*exit\b' "$f" && say "WARNING: $f contains an 'exit' line; zapret2 hook may not run. Move the '$TAG' line above it."
+	fi
 	chmod +x "$f"
-	grep -q "$TAG" "$f" 2>/dev/null && sed -i "/$TAG/d" "$f"
-	echo "$2 $TAG" >> "$f"
+	printf '%s\n' "$line" >> "$f"
+}
+
+hook_remove()
+{
+	# $1 = hook file name, $2 = command; removes only our exact line
+	local f=/jffs/scripts/$1 line="$2 $TAG" tmp=/tmp/zapret2-hook.$$
+	[ -f "$f" ] && grep -qxF "$line" "$f" || return 0
+	grep -vxF "$line" "$f" > "$tmp"
+	cat "$tmp" > "$f"   # rewrite in place, keeps permissions
+	rm -f "$tmp"
 }
 
 hooks_remove()
 {
-	local f
-	for f in services-start firewall-start; do
-		[ -f "/jffs/scripts/$f" ] && sed -i "/$TAG/d" "/jffs/scripts/$f"
-	done
+	hook_remove services-start "$CTL boot"
+	hook_remove firewall-start "$CTL fwrules"
 }
 
 fetch_and_install()
