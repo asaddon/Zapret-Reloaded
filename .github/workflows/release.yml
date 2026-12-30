@@ -33,7 +33,7 @@ jobs:
             tool: aarch64-unknown-linux-musl
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: src
 
@@ -123,7 +123,7 @@ jobs:
           make -C src CFLAGS_PIC= LDFLAGS_PIE=-static LUA_JIT=1 LUA_CFLAGS="$LCFLAGS" LUA_LIB="$LLIB" -j$(nproc)
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -134,7 +134,7 @@ jobs:
         run: npm ci --no-audit --no-fund && npm run build
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: stable
           cache-dependency-path: src/web/go.mod
@@ -171,7 +171,7 @@ jobs:
           sha256sum zapret-reloaded-$ARCH.tar.gz > zapret-reloaded-$ARCH.tar.gz.sha256
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zapret-reloaded-${{ matrix.arch }}
           path: zapret-reloaded-*.tar.gz*
@@ -183,10 +183,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/reloaded-v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: zapret-reloaded-*
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: zapret-reloaded-*.tar.gz*
