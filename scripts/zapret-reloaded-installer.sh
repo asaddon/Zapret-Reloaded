@@ -153,8 +153,10 @@ fetch_and_install()
 	tar -xzf "$TMP/$pkg" -C "$TMP" || die "extract failed"
 
 	local src="$TMP/zapret-reloaded"
-	[ -x "$src/nfq2/nfqws2" ] || chmod +x "$src/nfq2/nfqws2"
-	"$src/nfq2/nfqws2" --version >/dev/null 2>&1 || die "downloaded nfqws2 does not run on this router"
+	local eng="$src/zapret-reloaded"
+	[ -f "$eng" ] || eng="$src/nfq2/nfqws2"
+	[ -x "$eng" ] || chmod +x "$eng"
+	"$eng" --version >/dev/null 2>&1 || die "downloaded engine binary does not run on this router"
 
 	# stop (without setting the 'disabled' flag), swap engine, restart
 	local was_running=0
@@ -166,7 +168,7 @@ fetch_and_install()
 
 	mkdir -p "$ADDON_DIR" "$new_bin"
 	rm -rf "$new_bin/engine"; mkdir -p "$new_bin/engine"
-	for i in nfq2 mdig lua files blockcheck2.sh blockcheck2.d common config.default LICENSE.txt; do
+	for i in zapret-reloaded zapret-reloaded-mdig lua files blockcheck2.sh blockcheck2.d common config.default LICENSE.txt; do
 		[ -e "$src/$i" ] && cp -R "$src/$i" "$new_bin/engine/"
 	done
 	# scripts live in the addon dir; user data (config, lists) is never overwritten.
@@ -179,8 +181,8 @@ fetch_and_install()
 	cru d ipfix 2>/dev/null
 	rm -f "$ADDON_DIR/ipfix-scan.sh" "$ADDON_DIR/ipfix.enabled"
 	[ -f "$src/zapret-reloaded-web" ] && install_file "$src/zapret-reloaded-web" "$new_bin/zapret-reloaded-web"
-	chmod +x "$new_bin/engine/nfq2/nfqws2"
-	[ -f "$new_bin/engine/mdig/mdig" ] && chmod +x "$new_bin/engine/mdig/mdig"
+	chmod +x "$new_bin/engine/zapret-reloaded"
+	[ -f "$new_bin/engine/zapret-reloaded-mdig" ] && chmod +x "$new_bin/engine/zapret-reloaded-mdig"
 	echo "$new_bin" > "$BIN_DIR_FILE"
 	load_bin_dir
 	if [ "$old_bin" != "$new_bin" ]; then

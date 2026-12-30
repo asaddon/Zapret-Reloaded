@@ -386,9 +386,12 @@ func runIsolatedStrategy(ctx context.Context, zapretDir string, testQnum int, st
 	if err != nil {
 		return nil, err
 	}
-	bin := filepath.Join(zapretDir, "nfq2", "nfqws2")
+	bin := filepath.Join(zapretDir, "zapret-reloaded")
 	if _, err := os.Stat(bin); err != nil {
-		return nil, fmt.Errorf("engine binary not found at %s", bin)
+		bin = filepath.Join(zapretDir, "nfq2", "nfqws2")
+	}
+	if _, err := os.Stat(bin); err != nil {
+		return nil, fmt.Errorf("engine binary not found at %s", filepath.Join(zapretDir, "zapret-reloaded"))
 	}
 	args := []string{
 		"--uid=1:1",

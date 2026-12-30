@@ -22,6 +22,7 @@ say() { echo "$(date '+%F %T') $*" >> $STATUS; }
 
 restore()
 {
+	ps | awk -v pat="$ENGINEDIR/zapret-reloaded" 'index($0, pat) && !/awk/ {print $1}' | while read -r p; do kill "$p" 2>/dev/null; done
 	killall nfqws2 2>/dev/null
 	if [ $WAS_ON = 1 ]; then
 		say "restoring Zapret-Reloaded"
@@ -47,7 +48,13 @@ export PATH=/tmp/shim:$PATH
 $CTL stop temp >> $STATUS 2>&1
 sleep 2
 
+NFQWS2="$ENGINEDIR/zapret-reloaded"
+[ -x "$NFQWS2" ] || NFQWS2="$ENGINEDIR/nfq2/nfqws2"
+MDIG="$ENGINEDIR/zapret-reloaded-mdig"
+[ -x "$MDIG" ] || MDIG="$ENGINEDIR/mdig/mdig"
+
 cd $ENGINEDIR || exit 1
+NFQWS2="$NFQWS2" MDIG="$MDIG" \
 BATCH=1 DOMAINS="$DOMAINS" IPVS=4 ENABLE_HTTP=0 ENABLE_HTTPS_TLS12=1 ENABLE_HTTPS_TLS13=1 \
 ENABLE_HTTP3=0 REPEATS=1 SCANLEVEL=$SCANLEVEL CURL_MAX_TIME=3 ./blockcheck2.sh > $LOG 2>&1 &
 BC=$!

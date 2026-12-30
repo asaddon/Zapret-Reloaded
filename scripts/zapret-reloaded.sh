@@ -49,7 +49,8 @@ load_config()
 	[ -f "$CONFIG" ] || write_default_config
 	. "$CONFIG"
 	[ -z "$STRATEGY" ] && [ -n "$NFQWS2_STRATEGY" ] && STRATEGY="$NFQWS2_STRATEGY"
-	NFQWS2="$ZAPRET_DIR/nfq2/nfqws2"
+	ENGINE="$ZAPRET_DIR/zapret-reloaded"
+	[ -x "$ENGINE" ] || ENGINE="$ZAPRET_DIR/nfq2/nfqws2"
 	if [ -z "$WAN_IF" ]; then
 		WAN_IF=$(nvram get wan0_pppoe_ifname 2>/dev/null)
 		[ -n "$WAN_IF" ] || WAN_IF=$(nvram get wan0_ifname 2>/dev/null)
@@ -108,13 +109,13 @@ daemon_start()
 {
 	is_running && return 0
 	rm -f "$PIDFILE"
-	[ -x "$NFQWS2" ] || { log "engine binary not found under $ZAPRET_DIR"; return 1; }
+	[ -x "$ENGINE" ] || { log "engine binary not found under $ZAPRET_DIR"; return 1; }
 	local excl=
 	[ -s "$HOSTLIST_EXCLUDE" ] && excl="--hostlist-exclude=$HOSTLIST_EXCLUDE"
 	# STRATEGY is intentionally word-split (globbing off so * ? [ stay literal)
 	set -f
 	# shellcheck disable=SC2086
-	"$NFQWS2" --daemon --pidfile="$PIDFILE" --uid=1:1 --chdir=/tmp \
+	"$ENGINE" --daemon --pidfile="$PIDFILE" --uid=1:1 --chdir=/tmp \
 		--qnum="$QNUM" --fwmark="$DESYNC_MARK" \
 		--lua-init=@"$ZAPRET_DIR/lua/zapret-lib.lua" \
 		--lua-init=@"$ZAPRET_DIR/lua/zapret-antidpi.lua" \
@@ -156,7 +157,7 @@ case "$1" in
 		web_start
 		[ -f "$DISABLED" ] && exit 0
 		load_config; init_chains
-		[ -x "$NFQWS2" ] || exit 0
+		[ -x "$ENGINE" ] || exit 0
 		do_start
 		;;
 	post-mount)
