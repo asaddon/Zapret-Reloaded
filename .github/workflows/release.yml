@@ -1,5 +1,5 @@
 name: release
-run-name: ${{ startsWith(github.ref, 'refs/tags/reloaded-v') && format('Zapret-Reloaded {0}', github.ref_name) || 'Zapret-Reloaded build' }}
+run-name: ${{ startsWith(github.ref, 'refs/tags/r') && format('Zapret-Reloaded {0}', github.ref_name) || 'Zapret-Reloaded build' }}
 
 # Builds static nfqws2 and the Zapret-Reloaded web dashboard for supported ARM
 # routers and packages them with the scripts. Kept separate from upstream
@@ -8,13 +8,13 @@ run-name: ${{ startsWith(github.ref, 'refs/tags/reloaded-v') && format('Zapret-R
 #   arm   : 32-bit ARM userland
 #   arm64 : 64-bit ARM userland
 #
-# Run manually (workflow_dispatch) or push a tag like reloaded-v1.0.0 to publish a release.
+# Run manually (workflow_dispatch) or push a tag like r1.0.0 to publish a release.
 
 on:
   workflow_dispatch:
   push:
     tags:
-      - reloaded-v[0-9]+*
+      - 'r[0-9]+*'
 
 permissions:
   contents: write
@@ -181,7 +181,7 @@ jobs:
   release:
     name: Publish release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/reloaded-v')
+    if: startsWith(github.ref, 'refs/tags/r')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8

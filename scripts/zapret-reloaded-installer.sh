@@ -78,7 +78,7 @@ detect_arch()
 latest_tag()
 {
 	curl -fsSL --connect-timeout 15 "https://api.github.com/repos/$REPO/releases" 2>/dev/null \
-		| grep -o '"tag_name": *"reloaded-v[^"]*"' | head -1 | sed 's/.*"\(reloaded-v[^"]*\)"/\1/'
+		| grep -E '"tag_name": *"(r[0-9]|reloaded-v)[^"]*"' | head -1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/'
 }
 
 installed_version() { cat "$VERSION_FILE" 2>/dev/null; }
@@ -129,7 +129,7 @@ fetch_and_install()
 	local arch tag base pkg sum want got old_bin new_bin avail
 	arch=$(detect_arch) || die "unsupported CPU architecture: $(uname -m)"
 	tag=${1:-$(latest_tag)}
-	[ -n "$tag" ] || die "no release found for $REPO (has a reloaded-v* tag been published?)"
+	[ -n "$tag" ] || die "no release found for $REPO (has an r* tag been published?)"
 
 	old_bin="$BIN_DIR"
 	new_bin=$(detect_bin_dir)

@@ -567,7 +567,7 @@ func latestRelease() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot reach GitHub")
 	}
-	m := regexp.MustCompile(`"tag_name":\s*"(reloaded-v[^"]+)"`).FindStringSubmatch(out)
+	m := regexp.MustCompile(`"tag_name":\s*"((?:r[0-9]|reloaded-v)[^"]+)"`).FindStringSubmatch(out)
 	if m == nil {
 		return "", fmt.Errorf("no release found")
 	}
