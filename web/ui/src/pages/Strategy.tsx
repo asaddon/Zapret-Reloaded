@@ -1,60 +1,145 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, List, ListItem,
-  Stack, TextField, Typography,
+  Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, Collapse, Dialog, DialogActions,
+  DialogContent, DialogTitle, LinearProgress, List, ListItem, Stack, TextField, Tooltip, Typography,
 } from '@mui/material'
+import BoltIcon from '@mui/icons-material/BoltRounded'
 import SearchIcon from '@mui/icons-material/TravelExploreRounded'
 import CancelIcon from '@mui/icons-material/CancelOutlined'
 import CheckIcon from '@mui/icons-material/CheckCircleRounded'
 import ErrorIcon from '@mui/icons-material/ErrorRounded'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMoreRounded'
+import PlayIcon from '@mui/icons-material/PlayArrowRounded'
+import CodeIcon from '@mui/icons-material/CodeRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, Candidate, ScanState, SiteResult, Status } from '../api'
+import { api, Candidate, Preset, PresetResult, ProbeResult, QuickScanState, ScanState, SiteResult, Status } from '../api'
 import { LogBox, Mono, Section, toast } from '../components'
+
+function describeStrategy(raw: string): string {
+  const parts: string[] = []
+  if (/--lua-desync=syndata/.test(raw)) parts.push('Syndata')
+  if (/--lua-desync=fake/.test(raw)) parts.push('Fake packet')
+  if (/--lua-desync=hostfakesplit/.test(raw)) parts.push('Host fake split')
+  if (/--lua-desync=multidisorder/.test(raw)) parts.push('Out-of-order split')
+  if (/--lua-desync=multisplit/.test(raw)) parts.push('Split')
+  if (/--lua-desync=fakedsplit/.test(raw)) parts.push('Fake split')
+  if (/--lua-desync=tcpseg/.test(raw)) parts.push('TCP segment')
+  if (/--lua-desync=oob/.test(raw)) parts.push('OOB urgent')
+  const tags: string[] = []
+  if (/badsum/.test(raw)) tags.push('bad checksum')
+  if (/seqovl/.test(raw)) tags.push('overlap')
+  const ttl = raw.match(/ip_ttl=(\d+)/)
+  if (ttl) tags.push(`TTL ${ttl[1]}`)
+  if (/ip_autottl/.test(raw)) tags.push('auto-TTL')
+  const base = parts.length ? parts.join(' + ') : 'Custom strategy'
+  return tags.length ? `${base} (${tags.join(', ')})` : base
+}
+
+function ProbeChips({ results }: { results: ProbeResult[] }) {
+  return (
+    <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', gap: 0.75 }} useFlexGap>
+      {results.map((r) => (
+        <Tooltip key={r.domain} title={r.ok ? `HTTP ${r.code} in ${r.ms} ms` : r.error || 'failed'}>
+          <Chip
+            size="small"
+            icon={r.ok ? <CheckIcon /> : <ErrorIcon />}
+            color={r.ok ? 'success' : 'default'}
+            variant="outlined"
+            label={r.ok ? `${r.domain} · ${r.ms}ms` : `${r.domain} · ${r.error || 'blocked'}`}
+          />
+        </Tooltip>
+      ))}
+    </Stack>
+  )
+}
 
 export default function Strategy() {
   const qc = useQueryClient()
-  const scan = useQuery({
+  const st = useQuery({ queryKey: ['status'], queryFn: () => api<Status>('/status') })
+  const presets = useQuery({ queryKey: ['presets'], queryFn: () => api<Preset[]>('/presets'), staleTime: Infinity })
+  const qs = useQuery({
+    queryKey: ['quickscan'],
+    queryFn: () => api<QuickScanState>('/quickscan'),
+    refetchInterval: (q) => (q.state.data?.running ? 1500 : false),
+  })
+  const deep = useQuery({
     queryKey: ['scan'],
     queryFn: () => api<ScanState>('/scan'),
     refetchInterval: (q) => (q.state.data?.running ? 4000 : false),
   })
-  const st = useQuery({ queryKey: ['status'], queryFn: () => api<Status>('/status') })
+
   const [domains, setDomains] = useState('')
-  const [confirmScan, setConfirmScan] = useState(false)
+  const [showCurrentFlags, setShowCurrentFlags] = useState(false)
+  const [openFlags, setOpenFlags] = useState<Record<string, boolean>>({})
+  const [tryingKey, setTryingKey] = useState<string | null>(null)
+  const [tryCache, setTryCache] = useState<Record<string, PresetResult>>({})
   const [applying, setApplying] = useState<string | null>(null)
-  const [results, setResults] = useState<{ strategy: string; res: SiteResult[] } | null>(null)
+  const [applyResults, setApplyResults] = useState<{ res: SiteResult[] } | null>(null)
+
   const [custom, setCustom] = useState('')
+  const [customTry, setCustomTry] = useState<PresetResult | null>(null)
+  const [confirmDeep, setConfirmDeep] = useState(false)
+  const [showDeepLog, setShowDeepLog] = useState(false)
 
   useEffect(() => {
-    if (scan.data && !domains) setDomains(scan.data.domains)
-  }, [scan.data, domains])
+    const d = qs.data?.domains || deep.data?.domains
+    if (d && !domains) setDomains(d)
+  }, [qs.data?.domains, deep.data?.domains, domains])
 
-  const startScan = async () => {
-    setConfirmScan(false)
+  const current = st.data?.strategy || ''
+  const matchedPreset = useMemo(
+    () => presets.data?.find((p) => p.strategy === current) || null,
+    [presets.data, current],
+  )
+
+  const startQuickScan = async () => {
     try {
-      await api('/scan', 'POST', { domains })
-      toast('Scan started', 'info')
+      setTryCache({})
+      await api('/quickscan', 'POST', { domains })
+      toast('Quick scan started — your bypass stays active', 'info')
     } catch (e: any) {
       toast(e.message, 'error')
     }
-    qc.invalidateQueries()
+    qc.invalidateQueries({ queryKey: ['quickscan'] })
   }
 
-  const cancelScan = async () => {
+  const cancelQuickScan = async () => {
     try {
-      await api('/scan', 'DELETE')
-      toast('Scan cancelled, Zapret-Reloaded is being restored', 'info')
+      await api('/quickscan', 'DELETE')
+      toast('Quick scan cancelled', 'info')
     } catch (e: any) {
       toast(e.message, 'error')
     }
-    setTimeout(() => qc.invalidateQueries(), 2000)
+    setTimeout(() => qc.invalidateQueries({ queryKey: ['quickscan'] }), 800)
+  }
+
+  const tryOne = async (key: string, strategy: string) => {
+    setTryingKey(key)
+    try {
+      const r = await api<PresetResult>('/strategy/try', 'POST', { strategy, domains })
+      if (key === '__custom__') {
+        setCustomTry(r)
+      } else {
+        setTryCache((prev) => ({ ...prev, [key]: r }))
+      }
+      toast(
+        r.passed === r.total
+          ? `Works on ${r.passed}/${r.total} site(s) (${r.avgMs} ms)`
+          : `Unblocked ${r.passed}/${r.total} site(s)`,
+        r.passed > 0 ? 'success' : 'warning',
+      )
+    } catch (e: any) {
+      toast(e.message, 'error')
+    } finally {
+      setTryingKey(null)
+    }
   }
 
   const apply = async (strategy: string) => {
     setApplying(strategy)
     try {
       const r = await api<{ results: SiteResult[] }>('/strategy/apply', 'POST', { strategy })
-      setResults({ strategy, res: r.results })
+      setApplyResults({ res: r.results })
     } catch (e: any) {
       toast(e.message, 'error')
     } finally {
@@ -70,140 +155,405 @@ export default function Strategy() {
     } catch (e: any) {
       toast(e.message, 'error')
     }
-    setResults(null)
+    setApplyResults(null)
     qc.invalidateQueries({ queryKey: ['status'] })
   }
 
-  const s = scan.data
-  const current = st.data?.strategy || ''
-  const allOk = results?.res.every((r) => r.ok)
-  const anyOk = results?.res.some((r) => r.ok)
+  const startDeepScan = async () => {
+    setConfirmDeep(false)
+    try {
+      await api('/scan', 'POST', { domains })
+      toast('Deep scan started', 'info')
+    } catch (e: any) {
+      toast(e.message, 'error')
+    }
+    qc.invalidateQueries()
+  }
+
+  const cancelDeepScan = async () => {
+    try {
+      await api('/scan', 'DELETE')
+      toast('Deep scan cancelled, Zapret-Reloaded is being restored', 'info')
+    } catch (e: any) {
+      toast(e.message, 'error')
+    }
+    setTimeout(() => qc.invalidateQueries(), 2000)
+  }
+
+  const q = qs.data
+  const ds = deep.data
+  const scanBusy = !!q?.running || !!tryingKey
+
+  // Build displayed preset rows: ranked scan results if available, plus any presets not yet tested while running
+  const presetRows: Array<Preset & { scan?: PresetResult }> = useMemo(() => {
+    const byId = new Map<string, PresetResult>()
+    q?.results?.forEach((r) => byId.set(r.id, r))
+    if (q?.results?.length) {
+      const ranked = q.results.map((r) => ({ id: r.id, name: r.name, description: r.description, strategy: r.strategy, scan: r }))
+      const rest = (presets.data || []).filter((p) => !byId.has(p.id)).map((p) => ({ ...p, scan: undefined }))
+      return [...ranked, ...rest]
+    }
+    return (presets.data || []).map((p) => ({ ...p, scan: undefined }))
+  }, [q?.results, presets.data])
+
+  const blockedBaseline = q?.baseline?.filter((b) => !b.ok) || []
+  const openBaseline = q?.baseline?.filter((b) => b.ok) || []
+  const progressPct = q?.total ? Math.min(100, Math.round((q.step / q.total) * 100)) : 0
+  const allOk = applyResults?.res.every((r) => r.ok)
+  const anyOk = applyResults?.res.some((r) => r.ok)
 
   return (
     <Stack spacing={3}>
-      <Section title="Current strategy" subtitle="Desync options used for every connection">
-        <Mono>{current || '…'}</Mono>
+      {/* Active Strategy */}
+      <Section
+        title="Current strategy"
+        subtitle={matchedPreset ? matchedPreset.description : 'Using a custom strategy'}
+        action={
+          <Button size="small" startIcon={<CodeIcon />} onClick={() => setShowCurrentFlags((v) => !v)}>
+            {showCurrentFlags ? 'Hide flags' : 'Technical flags'}
+          </Button>
+        }
+      >
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+          <Typography variant="h6" sx={{ fontWeight: 600 }}>
+            {matchedPreset ? matchedPreset.name : 'Custom strategy'}
+          </Typography>
+          <Chip size="small" color="primary" label="Active" />
+        </Stack>
+        <Collapse in={showCurrentFlags}>
+          <Box sx={{ mt: 1.5 }}>
+            <Mono>{current || '…'}</Mono>
+          </Box>
+        </Collapse>
       </Section>
 
+      {/* Zero-Disruption Quick Strategy Finder */}
       <Section
-        title="Find the best strategy"
-        subtitle="Scans sites your ISP blocks and ranks what works. The bypass is OFF while it runs (about 15–20 min per site)."
+        title="Quick strategy finder"
+        subtitle="Tests common strategies in isolation (~30 seconds) without interrupting your active bypass."
+        action={<Chip size="small" color="success" variant="outlined" label="Zero disruption" />}
       >
-        {s?.running ? (
-          <Stack spacing={2}>
-            <Alert
-              severity="info"
-              action={
-                <Button color="inherit" size="small" startIcon={<CancelIcon />} onClick={cancelScan}>
-                  Cancel
-                </Button>
-              }
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
+          <TextField
+            label="Sites to test (space separated)"
+            value={domains}
+            onChange={(e) => setDomains(e.target.value)}
+            fullWidth
+            size="small"
+            disabled={!!q?.running}
+            placeholder="pornhub.com example.com"
+          />
+          {q?.running ? (
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={<CancelIcon />}
+              onClick={cancelQuickScan}
+              sx={{ whiteSpace: 'nowrap', px: 3 }}
             >
-              Scanning {s.domains}. You can close this page; it keeps running and restores Zapret-Reloaded when done.
-            </Alert>
-            <LinearProgress />
-            <LogBox lines={s.logTail || []} height={260} />
-          </Stack>
-        ) : (
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-            <TextField
-              label="Blocked sites to test (space separated)"
-              value={domains}
-              onChange={(e) => setDomains(e.target.value)}
-              fullWidth
-              size="small"
-            />
-            <Button variant="contained" startIcon={<SearchIcon />} onClick={() => setConfirmScan(true)} disabled={!domains.trim()} sx={{ whiteSpace: 'nowrap', px: 3 }}>
-              Start scan
+              Cancel
             </Button>
-          </Stack>
+          ) : (
+            <Button
+              variant="contained"
+              startIcon={<BoltIcon />}
+              onClick={startQuickScan}
+              disabled={!domains.trim() || scanBusy || !!ds?.running}
+              sx={{ whiteSpace: 'nowrap', px: 3 }}
+            >
+              Quick Scan
+            </Button>
+          )}
+        </Stack>
+
+        {q?.running && (
+          <Box sx={{ mb: 2 }}>
+            <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 0.75 }}>
+              <Typography variant="body2" color="text.secondary">
+                {q.currentName || 'Preparing isolated test…'}
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                {Math.min(q.step + 1, q.total)} / {q.total}
+              </Typography>
+            </Stack>
+            <LinearProgress variant="determinate" value={progressPct} />
+          </Box>
         )}
-        {!!s?.status.length && !s.running && (
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
-            Last scan: {s.status[s.status.length - 1]}
+
+        {q?.error && (
+          <Alert severity="error" sx={{ mb: 2 }}>
+            {q.error}
+          </Alert>
+        )}
+
+        {!!q?.baseline?.length && (
+          <Alert severity={blockedBaseline.length ? 'info' : 'success'} sx={{ mb: 2 }}>
+            {blockedBaseline.length > 0 ? (
+              <>
+                Without bypass: <strong>{blockedBaseline.map((b) => b.domain).join(', ')}</strong> blocked
+                {openBaseline.length > 0 && ` · ${openBaseline.map((b) => b.domain).join(', ')} already reachable`}.
+              </>
+            ) : (
+              <>
+                Without bypass: all tested sites ({openBaseline.map((b) => b.domain).join(', ')}) were already reachable directly.
+              </>
+            )}
+          </Alert>
+        )}
+
+        {q?.finished && !q.running && (
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+            Last quick scan: {new Date(q.finished).toLocaleString()} · {q.domains}
           </Typography>
         )}
-      </Section>
 
-      {!s?.running && (
-        <Section
-          title="Scan results"
-          subtitle={
-            s?.candidates?.length
-              ? 'Ranked by how many sites and TLS versions each strategy unblocked. Applying one restarts Zapret-Reloaded and tests your sites.'
-              : 'Run a scan to see strategies that work on your connection.'
-          }
-        >
-          {s?.candidates?.length ? (
-            <List disablePadding>
-              {s.candidates.map((c: Candidate, i: number) => {
-                const isCurrent = c.strategy === current
-                return (
-                  <ListItem key={i} divider disableGutters sx={{ display: 'block', py: 1.5 }}>
-                    <Stack direction="row" sx={{ alignItems: 'center', mb: 1, gap: 1, flexWrap: 'wrap' }}>
-                      <Typography sx={{ fontWeight: 700, minWidth: 28 }}>#{i + 1}</Typography>
-                      {c.coverage.map((cv) => (
-                        <Chip key={cv} size="small" label={cv} color={/(\d+)\/\1$/.test(cv) ? 'success' : 'default'} variant="outlined" />
-                      ))}
-                      <Box sx={{ flex: 1 }} />
-                      {isCurrent ? (
-                        <Chip size="small" color="primary" label="Active" />
-                      ) : (
-                        <Button size="small" variant="outlined" disabled={!!applying} onClick={() => apply(c.strategy)}>
-                          {applying === c.strategy ? 'Applying…' : 'Apply'}
-                        </Button>
+        <List disablePadding>
+          {presetRows.map((p, idx) => {
+            const liveRes = tryCache[p.id] || p.scan
+            const isCurrent = p.strategy === current
+            const isBest = idx === 0 && !!p.scan && p.scan.passed > 0
+            const flagsOpen = !!openFlags[p.id]
+            const isTrying = tryingKey === p.id
+            return (
+              <ListItem key={p.id} divider disableGutters sx={{ display: 'block', py: 1.75 }}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 0.25 }} useFlexGap>
+                      <Typography sx={{ fontWeight: 600 }}>{p.name}</Typography>
+                      {isBest && <Chip size="small" color="success" label="Best" />}
+                      {isCurrent && <Chip size="small" color="primary" label="Active" />}
+                      {liveRes && !liveRes.error && (
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          color={liveRes.passed === liveRes.total ? 'success' : liveRes.passed > 0 ? 'warning' : 'default'}
+                          label={
+                            liveRes.passed > 0
+                              ? `${liveRes.passed}/${liveRes.total} sites · ${liveRes.avgMs} ms`
+                              : `0/${liveRes.total} sites`
+                          }
+                        />
                       )}
                     </Stack>
-                    <Mono>{c.strategy}</Mono>
-                  </ListItem>
-                )
-              })}
-            </List>
-          ) : null}
-          {applying && <LinearProgress sx={{ mt: 2 }} />}
-        </Section>
-      )}
+                    <Typography variant="body2" color="text.secondary">
+                      {p.description}
+                    </Typography>
+                  </Box>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
+                    <Button
+                      size="small"
+                      variant="text"
+                      color="inherit"
+                      onClick={() => setOpenFlags((prev) => ({ ...prev, [p.id]: !prev[p.id] }))}
+                    >
+                      {flagsOpen ? 'Hide flags' : 'Flags'}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<PlayIcon />}
+                      disabled={scanBusy || !!ds?.running || !domains.trim()}
+                      onClick={() => tryOne(p.id, p.strategy)}
+                    >
+                      {isTrying ? 'Testing…' : 'Test'}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant={isBest && !isCurrent ? 'contained' : 'outlined'}
+                      disabled={isCurrent || !!applying || !!ds?.running}
+                      onClick={() => apply(p.strategy)}
+                    >
+                      {applying === p.strategy ? 'Applying…' : isCurrent ? 'Active' : 'Apply'}
+                    </Button>
+                  </Stack>
+                </Stack>
 
-      <Section title="Custom strategy" subtitle="Paste desync options yourself (advanced)">
-        <Stack spacing={2}>
-          <TextField
-            multiline
-            minRows={2}
-            value={custom}
-            onChange={(e) => setCustom(e.target.value)}
-            placeholder="--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5"
-            slotProps={{ input: { sx: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 13 } } }}
-          />
-          <Box>
-            <Button variant="outlined" disabled={!custom.trim() || !!applying} onClick={() => apply(custom.trim())}>
-              Apply and test
-            </Button>
-          </Box>
-        </Stack>
+                {liveRes?.error && (
+                  <Alert severity="error" sx={{ mt: 1 }}>
+                    {liveRes.error}
+                  </Alert>
+                )}
+
+                {liveRes && !liveRes.error && liveRes.results?.length > 0 && (
+                  <Box sx={{ mt: 1 }}>
+                    <ProbeChips results={liveRes.results} />
+                  </Box>
+                )}
+
+                <Collapse in={flagsOpen}>
+                  <Box sx={{ mt: 1 }}>
+                    <Mono>{p.strategy}</Mono>
+                  </Box>
+                </Collapse>
+              </ListItem>
+            )
+          })}
+        </List>
+        {(applying || tryingKey) && <LinearProgress sx={{ mt: 2 }} />}
       </Section>
 
-      <Dialog open={confirmScan} onClose={() => setConfirmScan(false)}>
-        <DialogTitle>Start a strategy scan?</DialogTitle>
+      {/* Advanced: Custom strategy + Deep Scan */}
+      <Accordion variant="outlined" defaultExpanded={!!ds?.running} sx={{ borderRadius: 2, '&:before': { display: 'none' } }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Box>
+            <Typography sx={{ fontWeight: 600 }}>Advanced</Typography>
+            <Typography variant="body2" color="text.secondary">
+              Custom desync flags and exhaustive Deep Scan for stubborn sites
+            </Typography>
+          </Box>
+        </AccordionSummary>
+        <AccordionDetails>
+          <Stack spacing={3}>
+            <Box>
+              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 0.5 }}>
+                Custom strategy
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                Test your own flags against the sites above without affecting the running bypass.
+              </Typography>
+              <TextField
+                multiline
+                minRows={2}
+                fullWidth
+                value={custom}
+                onChange={(e) => setCustom(e.target.value)}
+                placeholder="--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5"
+                slotProps={{ input: { sx: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 13 } } }}
+              />
+              <Stack direction="row" spacing={1.5} sx={{ mt: 1.5, flexWrap: 'wrap' }} useFlexGap>
+                <Button
+                  variant="outlined"
+                  startIcon={<PlayIcon />}
+                  disabled={!custom.trim() || scanBusy || !!ds?.running || !domains.trim()}
+                  onClick={() => tryOne('__custom__', custom.trim())}
+                >
+                  {tryingKey === '__custom__' ? 'Testing…' : 'Test (no disruption)'}
+                </Button>
+                <Button
+                  variant="contained"
+                  disabled={!custom.trim() || !!applying || !!ds?.running}
+                  onClick={() => apply(custom.trim())}
+                >
+                  Apply
+                </Button>
+              </Stack>
+              {customTry && (
+                <Box sx={{ mt: 1.5 }}>
+                  <ProbeChips results={customTry.results} />
+                </Box>
+              )}
+            </Box>
+
+            <Box sx={{ pt: 2, borderTop: 1, borderColor: 'divider' }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 0.5 }}>
+                Deep Scan (blockcheck2)
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                Exhaustive scan for rare ISPs where none of the quick presets work. Unlike Quick Scan, this pauses the bypass for the whole network (about 15–20 min per site).
+              </Typography>
+              {ds?.running ? (
+                <Stack spacing={1.5}>
+                  <Alert
+                    severity="warning"
+                    action={
+                      <Button color="inherit" size="small" startIcon={<CancelIcon />} onClick={cancelDeepScan}>
+                        Cancel
+                      </Button>
+                    }
+                  >
+                    Deep scanning {ds.domains}. Bypass is paused and will restore automatically when done.
+                  </Alert>
+                  <LinearProgress />
+                  <Box>
+                    <Button size="small" onClick={() => setShowDeepLog((v) => !v)}>
+                      {showDeepLog ? 'Hide live output' : 'Show live output'}
+                    </Button>
+                  </Box>
+                  <Collapse in={showDeepLog}>
+                    <LogBox lines={ds.logTail || []} height={240} />
+                  </Collapse>
+                </Stack>
+              ) : (
+                <Stack spacing={2}>
+                  <Box>
+                    <Button
+                      variant="outlined"
+                      color="warning"
+                      startIcon={<SearchIcon />}
+                      onClick={() => setConfirmDeep(true)}
+                      disabled={!domains.trim() || scanBusy}
+                    >
+                      Start Deep Scan
+                    </Button>
+                  </Box>
+                  {!!ds?.candidates?.length && (
+                    <List disablePadding>
+                      {ds.candidates.map((c: Candidate, i: number) => {
+                        const key = `deep-${i}`
+                        const isCurrent = c.strategy === current
+                        return (
+                          <ListItem key={key} divider disableGutters sx={{ display: 'block', py: 1.5 }}>
+                            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
+                              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flex: 1, flexWrap: 'wrap' }} useFlexGap>
+                                <Typography sx={{ fontWeight: 600 }}>#{i + 1} {describeStrategy(c.strategy)}</Typography>
+                                {c.coverage.map((cv) => (
+                                  <Chip key={cv} size="small" label={cv} color={/(\d+)\/\1$/.test(cv) ? 'success' : 'default'} variant="outlined" />
+                                ))}
+                              </Stack>
+                              <Stack direction="row" spacing={1}>
+                                <Button size="small" color="inherit" onClick={() => setOpenFlags((prev) => ({ ...prev, [key]: !prev[key] }))}>
+                                  {openFlags[key] ? 'Hide flags' : 'Flags'}
+                                </Button>
+                                {isCurrent ? (
+                                  <Chip size="small" color="primary" label="Active" />
+                                ) : (
+                                  <Button size="small" variant="outlined" disabled={!!applying} onClick={() => apply(c.strategy)}>
+                                    Apply
+                                  </Button>
+                                )}
+                              </Stack>
+                            </Stack>
+                            <Collapse in={!!openFlags[key]}>
+                              <Box sx={{ mt: 1 }}>
+                                <Mono>{c.strategy}</Mono>
+                              </Box>
+                            </Collapse>
+                          </ListItem>
+                        )
+                      })}
+                    </List>
+                  )}
+                </Stack>
+              )}
+            </Box>
+          </Stack>
+        </AccordionDetails>
+      </Accordion>
+
+      {/* Deep scan confirmation */}
+      <Dialog open={confirmDeep} onClose={() => setConfirmDeep(false)}>
+        <DialogTitle>Start an exhaustive Deep Scan?</DialogTitle>
         <DialogContent>
           <Typography>
-            The DPI bypass is turned off for the whole network while the scan runs, roughly{' '}
+            Deep Scan pauses the DPI bypass for the whole network while it runs, roughly{' '}
             {Math.max(1, domains.trim().split(/\s+/).length) * 15}–{Math.max(1, domains.trim().split(/\s+/).length) * 20} minutes.
-            Zapret-Reloaded is restored automatically when it finishes or is cancelled.
+            Use <strong>Quick Scan</strong> above first if you want zero disruption.
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirmScan(false)}>Cancel</Button>
-          <Button variant="contained" onClick={startScan}>
-            Start scan
+          <Button onClick={() => setConfirmDeep(false)}>Cancel</Button>
+          <Button variant="contained" color="warning" onClick={startDeepScan}>
+            Start Deep Scan
           </Button>
         </DialogActions>
       </Dialog>
 
-      <Dialog open={!!results} onClose={() => setResults(null)} maxWidth="sm" fullWidth>
+      {/* Apply verification result */}
+      <Dialog open={!!applyResults} onClose={() => setApplyResults(null)} maxWidth="sm" fullWidth>
         <DialogTitle>{allOk ? 'Strategy works' : anyOk ? 'Strategy partly works' : 'Strategy did not work'}</DialogTitle>
         <DialogContent>
           <Stack spacing={1}>
-            {results?.res.map((r) => (
+            {applyResults?.res.map((r) => (
               <Stack key={r.domain} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                 {r.ok ? <CheckIcon color="success" /> : <ErrorIcon color="error" />}
                 <Typography sx={{ flex: 1 }}>{r.domain}</Typography>
@@ -221,7 +571,7 @@ export default function Strategy() {
           <Button color="warning" onClick={revert}>
             Restore previous
           </Button>
-          <Button variant="contained" onClick={() => setResults(null)}>
+          <Button variant="contained" onClick={() => setApplyResults(null)}>
             Keep
           </Button>
         </DialogActions>

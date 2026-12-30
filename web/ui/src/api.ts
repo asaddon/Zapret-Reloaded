@@ -73,6 +73,41 @@ export interface SiteResult {
   code: string
 }
 
+export interface Preset {
+  id: string
+  name: string
+  description: string
+  strategy: string
+}
+
+export interface ProbeResult {
+  domain: string
+  ok: boolean
+  code: number
+  ms: number
+  error?: string
+}
+
+export interface PresetResult extends Preset {
+  passed: number
+  total: number
+  avgMs: number
+  results: ProbeResult[]
+  error?: string
+}
+
+export interface QuickScanState {
+  running: boolean
+  step: number
+  total: number
+  currentName: string
+  domains: string
+  baseline: ProbeResult[] | null
+  results: PresetResult[] | null
+  finished?: string
+  error?: string
+}
+
 export function fmtBytes(n: number): string {
   if (n < 1024) return n + ' B'
   const u = ['KB', 'MB', 'GB', 'TB']

@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import {
-  Alert, Box, Button, Card, CardContent, Grid, LinearProgress, Stack, Tooltip, Typography,
+  Alert, Box, Button, Card, CardContent, Collapse, Grid, LinearProgress, Stack, Typography,
 } from '@mui/material'
 import PlayIcon from '@mui/icons-material/PlayArrowRounded'
 import StopIcon from '@mui/icons-material/StopRounded'
 import RestartIcon from '@mui/icons-material/RestartAltRounded'
+import CodeIcon from '@mui/icons-material/CodeRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, fmtBytes, fmtDuration, Status } from '../api'
+import { api, fmtBytes, fmtDuration, Preset, Status } from '../api'
 import { Mono, Section, StateChip, toast } from '../components'
 
 function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
@@ -32,7 +33,9 @@ function Stat({ label, value, hint }: { label: string; value: React.ReactNode; h
 export default function Dashboard() {
   const qc = useQueryClient()
   const [busy, setBusy] = useState('')
+  const [showFlags, setShowFlags] = useState(false)
   const st = useQuery({ queryKey: ['status'], queryFn: () => api<Status>('/status'), refetchInterval: 5000 })
+  const presets = useQuery({ queryKey: ['presets'], queryFn: () => api<Preset[]>('/presets'), staleTime: Infinity })
 
   const act = async (action: string) => {
     setBusy(action)
@@ -52,6 +55,8 @@ export default function Dashboard() {
   const s = st.data!
   const out = s.rules?.find((r) => r.chain === 'ZAPRET_RELOADED_OUT')
   const inn = s.rules?.find((r) => r.chain === 'ZAPRET_RELOADED_IN')
+
+  const activePreset = presets.data?.find((p) => p.strategy === s.strategy)
 
   return (
     <Stack spacing={3}>
@@ -122,12 +127,23 @@ export default function Dashboard() {
         </Stack>
       </Section>
 
-      <Section title="Active strategy" subtitle="Change it on the Strategy tab">
-        <Tooltip title="DPI desync options">
-          <Box>
+      <Section
+        title="Active strategy"
+        subtitle={activePreset ? activePreset.description : 'Change or test strategies on the Strategy tab'}
+        action={
+          <Button size="small" startIcon={<CodeIcon />} onClick={() => setShowFlags((v) => !v)}>
+            {showFlags ? 'Hide flags' : 'Technical flags'}
+          </Button>
+        }
+      >
+        <Typography variant="h6" sx={{ fontWeight: 600 }}>
+          {activePreset ? activePreset.name : 'Custom strategy'}
+        </Typography>
+        <Collapse in={showFlags}>
+          <Box sx={{ mt: 1.5 }}>
             <Mono>{s.strategy}</Mono>
           </Box>
-        </Tooltip>
+        </Collapse>
       </Section>
     </Stack>
   )

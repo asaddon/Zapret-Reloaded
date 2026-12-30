@@ -1,0 +1,710 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// Isolated strategy testing using SO_MARK + dedicated mangle chains (ZR_TEST_OUT / ZR_TEST_IN).
+// Disjoint from live ZAPRET_RELOADED mark (0x60000000), old zapret1 (0x40000000), and VPN marks (0x1, 0x9).
+const (
+	testTagMark    = 0x10000000
+	testDesyncMark = 0x08000000
+	testChainOut   = "ZR_TEST_OUT"
+	testChainIn    = "ZR_TEST_IN"
+)
+
+type strategyPreset struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Strategy    string `json:"strategy"`
+}
+
+var strategyPresets = []strategyPreset{
+	{
+		ID:          "fake-ttl5",
+		Name:        "Fake Packet (TTL 5)",
+		Description: "Sends a decoy packet that expires before the server. Fast and widely effective.",
+		Strategy:    "--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5 --payload=http_req --lua-desync=fake:blob=fake_default_http:ip_ttl=5",
+	},
+	{
+		ID:          "fake-autottl",
+		Name:        "Fake Packet (Auto-TTL)",
+		Description: "Estimates hop distance to the server automatically to expire decoy packets cleanly.",
+		Strategy:    "--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_autottl=2,3-20 --payload=http_req --lua-desync=fake:blob=fake_default_http:ip_autottl=2,3-20",
+	},
+	{
+		ID:          "fake-ttl3",
+		Name:        "Fake Packet (Low TTL 3)",
+		Description: "For ISPs whose DPI filter sits very close to your router.",
+		Strategy:    "--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=3 --payload=http_req --lua-desync=fake:blob=fake_default_http:ip_ttl=3",
+	},
+	{
+		ID:          "fake-ttl7",
+		Name:        "Fake Packet (TTL 7)",
+		Description: "For ISPs whose DPI filter sits farther downstream.",
+		Strategy:    "--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=7 --payload=http_req --lua-desync=fake:blob=fake_default_http:ip_ttl=7",
+	},
+	{
+		ID:          "fake-badsum",
+		Name:        "Fake Packet (Bad Checksum)",
+		Description: "Decoy packet with an invalid TCP checksum so the real server drops it.",
+		Strategy:    "--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:badsum:tls_mod=rnd,dupsid --payload=http_req --lua-desync=fake:blob=fake_default_http:badsum",
+	},
+	{
+		ID:          "multisplit-sni",
+		Name:        "SNI Split",
+		Description: "Breaks the hostname field across multiple small packets without sending decoys.",
+		Strategy:    "--payload=tls_client_hello --lua-desync=multisplit:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1 --payload=http_req --lua-desync=multisplit:pos=method+2,midsld",
+	},
+	{
+		ID:          "multidisorder-sni",
+		Name:        "Out-of-Order Split",
+		Description: "Splits the request and delivers the pieces out of order.",
+		Strategy:    "--payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld --payload=http_req --lua-desync=multidisorder:pos=method+2,midsld",
+	},
+	{
+		ID:          "multidisorder-seqovl",
+		Name:        "Overlap Disorder",
+		Description: "Sends overlapping out-of-order segments to confuse stateful DPI inspection.",
+		Strategy:    "--payload=tls_client_hello --lua-desync=multidisorder:pos=midsld:seqovl=midsld-1 --payload=http_req --lua-desync=multidisorder:pos=midsld:seqovl=2",
+	},
+	{
+		ID:          "fake-badsum-split",
+		Name:        "Fake + SNI Split",
+		Description: "Combines a bad-checksum decoy with hostname splitting for tougher filters.",
+		Strategy:    "--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:badsum:tls_mod=rnd,dupsid --lua-desync=multisplit:pos=1,sniext+1,midsld --payload=http_req --lua-desync=fake:blob=fake_default_http:badsum --lua-desync=multisplit:pos=midsld",
+	},
+	{
+		ID:          "syndata-disorder",
+		Name:        "Syndata + Disorder",
+		Description: "Places decoy TLS data in the initial SYN packet plus out-of-order splitting.",
+		Strategy:    "--lua-desync=syndata:blob=fake_default_tls:tls_mod=rnd,dupsid,rndsni --payload=tls_client_hello --lua-desync=multidisorder --payload=http_req --lua-desync=multidisorder:pos=midsld",
+	},
+	{
+		ID:          "hostfakesplit",
+		Name:        "Host Fake Split",
+		Description: "Wraps the real hostname between fake segments with shifted TCP timestamps.",
+		Strategy:    "--payload=tls_client_hello --lua-desync=hostfakesplit:disorder_after:nofake1:midhost=midsld:tcp_ts=-1000 --payload=http_req --lua-desync=hostfakesplit:midhost=midsld:tcp_ts=-1000",
+	},
+}
+
+type probeResult struct {
+	Domain string `json:"domain"`
+	OK     bool   `json:"ok"`
+	Code   int    `json:"code"`
+	Ms     int64  `json:"ms"`
+	Error  string `json:"error,omitempty"`
+}
+
+type presetResult struct {
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	Description string        `json:"description"`
+	Strategy    string        `json:"strategy"`
+	Passed      int           `json:"passed"`
+	Total       int           `json:"total"`
+	AvgMs       int64         `json:"avgMs"`
+	Results     []probeResult `json:"results"`
+	Error       string        `json:"error,omitempty"`
+}
+
+type quickScanState struct {
+	Running     bool           `json:"running"`
+	Step        int            `json:"step"`
+	Total       int            `json:"total"`
+	CurrentName string         `json:"currentName"`
+	Domains     string         `json:"domains"`
+	Baseline    []probeResult  `json:"baseline"`
+	Results     []presetResult `json:"results"`
+	Finished    string         `json:"finished,omitempty"`
+	Error       string         `json:"error,omitempty"`
+}
+
+// ---------------- iptables isolation ----------------
+
+func iptMangle(args ...string) error {
+	return exec.Command("iptables", append([]string{"-t", "mangle"}, args...)...).Run()
+}
+
+func cleanupTestFirewall() {
+	for _, table := range []string{"POSTROUTING", "INPUT"} {
+		for i := 0; i < 16; i++ {
+			out, err := exec.Command("iptables", "-t", "mangle", "-L", table, "--line-numbers", "-n").Output()
+			if err != nil {
+				break
+			}
+			deleted := false
+			for _, line := range strings.Split(string(out), "\n") {
+				f := strings.Fields(line)
+				if len(f) >= 2 && (f[1] == testChainOut || f[1] == testChainIn) {
+					_ = iptMangle("-D", table, f[0])
+					deleted = true
+					break
+				}
+			}
+			if !deleted {
+				break
+			}
+		}
+	}
+	for _, ch := range []string{testChainOut, testChainIn} {
+		_ = iptMangle("-F", ch)
+		_ = iptMangle("-X", ch)
+	}
+}
+
+func setupTestFirewall(wanIf string, testQnum int, withQueue bool) error {
+	cleanupTestFirewall()
+	tagHex := fmt.Sprintf("0x%x/0x%x", testTagMark, testTagMark)
+	desyncHex := fmt.Sprintf("0x%x/0x%x", testDesyncMark, testDesyncMark)
+	qStr := strconv.Itoa(testQnum)
+
+	if err := iptMangle("-N", testChainOut); err != nil {
+		return fmt.Errorf("create %s: %w", testChainOut, err)
+	}
+	if err := iptMangle("-N", testChainIn); err != nil {
+		cleanupTestFirewall()
+		return fmt.Errorf("create %s: %w", testChainIn, err)
+	}
+
+	rules := [][]string{
+		// Outgoing: accept test nfqws2's own injected packets first
+		{"-A", testChainOut, "-m", "mark", "--mark", desyncHex, "-j", "ACCEPT"},
+		// Stamp conntrack so replies are matched cleanly in INPUT
+		{"-A", testChainOut, "-m", "mark", "--mark", tagHex, "-j", "CONNMARK", "--set-xmark", tagHex},
+	}
+	if withQueue {
+		rules = append(rules, []string{
+			"-A", testChainOut, "-m", "mark", "--mark", tagHex,
+			"-p", "tcp", "-m", "multiport", "--dports", "80,443",
+			"-m", "connbytes", "--connbytes", "1:8", "--connbytes-mode", "packets", "--connbytes-dir", "original",
+			"-j", "NFQUEUE", "--queue-num", qStr, "--queue-bypass",
+		})
+	}
+	// Never let tagged test traffic fall through to live ZAPRET_RELOADED_OUT
+	rules = append(rules, []string{"-A", testChainOut, "-m", "mark", "--mark", tagHex, "-j", "ACCEPT"})
+
+	if withQueue {
+		rules = append(rules, []string{
+			"-A", testChainIn, "-m", "connmark", "--mark", tagHex,
+			"-p", "tcp", "-m", "multiport", "--sports", "80,443",
+			"-m", "connbytes", "--connbytes", "1:8", "--connbytes-mode", "packets", "--connbytes-dir", "reply",
+			"-j", "NFQUEUE", "--queue-num", qStr, "--queue-bypass",
+		})
+	}
+	// Never let tagged test replies fall through to live ZAPRET_RELOADED_IN
+	rules = append(rules, []string{"-A", testChainIn, "-m", "connmark", "--mark", tagHex, "-j", "ACCEPT"})
+
+	// Attach at position 1 so rules execute BEFORE live ZAPRET_RELOADED chains
+	rules = append(rules,
+		[]string{"-I", "POSTROUTING", "1", "-o", wanIf, "-p", "tcp", "-j", testChainOut},
+		[]string{"-I", "INPUT", "1", "-i", wanIf, "-p", "tcp", "-j", testChainIn},
+	)
+
+	for _, r := range rules {
+		if err := iptMangle(r...); err != nil {
+			cleanupTestFirewall()
+			return fmt.Errorf("iptables %s: %w", strings.Join(r, " "), err)
+		}
+	}
+	return nil
+}
+
+// ---------------- marked probe ----------------
+
+func shortProbeErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	s := strings.ToLower(err.Error())
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), strings.Contains(s, "timeout"), strings.Contains(s, "deadline exceeded"):
+		return "timeout"
+	case strings.Contains(s, "connection reset"):
+		return "connection reset"
+	case strings.Contains(s, "connection refused"):
+		return "refused"
+	case strings.Contains(s, "eof"):
+		return "connection closed"
+	case strings.Contains(s, "no such host"):
+		return "DNS failed"
+	case strings.Contains(s, "tls"), strings.Contains(s, "x509"):
+		return "TLS error"
+	default:
+		return "failed"
+	}
+}
+
+func probeDomainsMarked(ctx context.Context, domains []string) []probeResult {
+	dialer := &net.Dialer{
+		Timeout: 4 * time.Second,
+		Control: func(network, address string, c syscall.RawConn) error {
+			var sockErr error
+			if err := c.Control(func(fd uintptr) {
+				sockErr = setSocketMark(fd, testTagMark)
+			}); err != nil {
+				return err
+			}
+			return sockErr
+		},
+	}
+	tr := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(dctx context.Context, _, addr string) (net.Conn, error) {
+			return dialer.DialContext(dctx, "tcp4", addr)
+		},
+		TLSHandshakeTimeout: 4 * time.Second,
+	}
+	defer tr.CloseIdleConnections()
+
+	client := &http.Client{
+		Transport: tr,
+		Timeout:   5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	out := make([]probeResult, len(domains))
+	var wg sync.WaitGroup
+	for i, d := range domains {
+		wg.Add(1)
+		go func(i int, d string) {
+			defer wg.Done()
+			pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			start := time.Now()
+			req, err := http.NewRequestWithContext(pctx, http.MethodGet, "https://"+d+"/", nil)
+			if err != nil {
+				out[i] = probeResult{Domain: d, Error: "invalid url"}
+				return
+			}
+			req.Header.Set("User-Agent", "Mozilla/5.0")
+			resp, err := client.Do(req)
+			ms := time.Since(start).Milliseconds()
+			if err != nil {
+				out[i] = probeResult{Domain: d, Ms: ms, Error: shortProbeErr(err)}
+				return
+			}
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			ok := resp.StatusCode >= 100 && resp.StatusCode < 600
+			out[i] = probeResult{Domain: d, OK: ok, Code: resp.StatusCode, Ms: ms}
+		}(i, d)
+	}
+	wg.Wait()
+	return out
+}
+
+func summarizeProbes(res []probeResult) (passed int, total int, avgMs int64) {
+	total = len(res)
+	var sum int64
+	for _, r := range res {
+		if r.OK {
+			passed++
+			sum += r.Ms
+		}
+	}
+	if passed > 0 {
+		avgMs = sum / int64(passed)
+	}
+	return
+}
+
+// ---------------- strategy execution ----------------
+
+func tokenizeStrategy(s string) ([]string, error) {
+	var args []string
+	var buf strings.Builder
+	inToken := false
+	quote := rune(0)
+	escaped := false
+
+	for _, ch := range s {
+		if escaped {
+			buf.WriteRune(ch)
+			escaped = false
+			inToken = true
+			continue
+		}
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			} else if ch == '\\' && quote == '"' {
+				escaped = true
+			} else {
+				buf.WriteRune(ch)
+			}
+			continue
+		}
+		switch ch {
+		case '\\':
+			escaped = true
+			inToken = true
+		case '\'', '"':
+			quote = ch
+			inToken = true
+		case ' ', '\t', '\n', '\r':
+			if inToken {
+				args = append(args, buf.String())
+				buf.Reset()
+				inToken = false
+			}
+		default:
+			buf.WriteRune(ch)
+			inToken = true
+		}
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("unclosed quote in strategy")
+	}
+	if inToken {
+		args = append(args, buf.String())
+	}
+	return args, nil
+}
+
+func runIsolatedStrategy(ctx context.Context, zapretDir string, testQnum int, strategy string, domains []string) ([]probeResult, error) {
+	tokens, err := tokenizeStrategy(strategy)
+	if err != nil {
+		return nil, err
+	}
+	bin := filepath.Join(zapretDir, "nfq2", "nfqws2")
+	if _, err := os.Stat(bin); err != nil {
+		return nil, fmt.Errorf("engine binary not found at %s", bin)
+	}
+	args := []string{
+		"--uid=1:1",
+		fmt.Sprintf("--qnum=%d", testQnum),
+		fmt.Sprintf("--fwmark=0x%x", testDesyncMark),
+		"--lua-init=@" + filepath.Join(zapretDir, "lua", "zapret-lib.lua"),
+		"--lua-init=@" + filepath.Join(zapretDir, "lua", "zapret-antidpi.lua"),
+	}
+	args = append(args, tokens...)
+
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = "/tmp"
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.Stdout = io.Discard
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start test engine: %w", err)
+	}
+
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+
+	// ensure the test engine stays alive before probing
+	select {
+	case err := <-waitCh:
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > 200 {
+			msg = msg[:200]
+		}
+		if msg == "" && err != nil {
+			msg = err.Error()
+		}
+		return nil, fmt.Errorf("strategy failed to start: %s", msg)
+	case <-time.After(300 * time.Millisecond):
+	case <-ctx.Done():
+		_ = cmd.Process.Kill()
+		<-waitCh
+		return nil, ctx.Err()
+	}
+
+	res := probeDomainsMarked(ctx, domains)
+	_ = cmd.Process.Kill()
+	<-waitCh
+	return res, nil
+}
+
+// ---------------- manager ----------------
+
+type quickScanMgr struct {
+	mu     sync.Mutex
+	state  quickScanState
+	loaded bool
+	cancel context.CancelFunc
+	trying bool
+}
+
+func newQuickScanMgr() *quickScanMgr { return &quickScanMgr{} }
+
+func quickScanPath() string { return p("quickscan.json") }
+
+func (q *quickScanMgr) loadLocked() {
+	if q.loaded {
+		return
+	}
+	q.loaded = true
+	b, err := os.ReadFile(quickScanPath())
+	if err != nil {
+		return
+	}
+	var st quickScanState
+	if json.Unmarshal(b, &st) == nil {
+		st.Running = false
+		st.CurrentName = ""
+		q.state = st
+	}
+}
+
+func (q *quickScanMgr) saveLocked() {
+	b, err := json.MarshalIndent(q.state, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := quickScanPath() + ".tmp"
+	if os.WriteFile(tmp, b, 0644) == nil {
+		_ = os.Rename(tmp, quickScanPath())
+	}
+}
+
+func cloneState(st quickScanState) quickScanState {
+	out := st
+	if st.Baseline != nil {
+		out.Baseline = append([]probeResult(nil), st.Baseline...)
+	}
+	if st.Results != nil {
+		out.Results = append([]presetResult(nil), st.Results...)
+	}
+	return out
+}
+
+func (q *quickScanMgr) State() quickScanState {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.loadLocked()
+	if q.state.Domains == "" {
+		q.state.Domains = scanDomains()
+	}
+	return cloneState(q.state)
+}
+
+func parseDomainsInput(raw string) ([]string, error) {
+	f := strings.Fields(raw)
+	if len(f) == 0 || len(f) > 10 {
+		return nil, fmt.Errorf("enter 1 to 10 domains")
+	}
+	for _, d := range f {
+		if !reHost.MatchString(d) {
+			return nil, fmt.Errorf("invalid domain: %s", d)
+		}
+	}
+	return f, nil
+}
+
+func resolveRuntimeParams() (zapretDir, wanIf string, testQnum int, err error) {
+	c, err := readConfig()
+	if err != nil {
+		return "", "", 0, err
+	}
+	zapretDir = c["ZAPRET_DIR"]
+	if zapretDir == "" {
+		return "", "", 0, fmt.Errorf("ZAPRET_DIR not configured")
+	}
+	wanIf = c["WAN_IF"]
+	if wanIf == "" {
+		if wanIf = nvram("wan0_pppoe_ifname"); wanIf == "" {
+			wanIf = nvram("wan0_ifname")
+		}
+	}
+	if wanIf == "" {
+		return "", "", 0, fmt.Errorf("cannot determine WAN interface")
+	}
+	qnum := 300
+	if n, err := strconv.Atoi(c["QNUM"]); err == nil && n > 0 && n < 65534 {
+		qnum = n
+	}
+	return zapretDir, wanIf, qnum + 1, nil
+}
+
+func sortPresetResults(res []presetResult) {
+	sort.SliceStable(res, func(i, j int) bool {
+		if res[i].Passed != res[j].Passed {
+			return res[i].Passed > res[j].Passed
+		}
+		if res[i].Passed > 0 && res[i].AvgMs != res[j].AvgMs {
+			return res[i].AvgMs < res[j].AvgMs
+		}
+		return false
+	})
+}
+
+func (q *quickScanMgr) Start(domainsRaw string) (quickScanState, error) {
+	domains, err := parseDomainsInput(domainsRaw)
+	if err != nil {
+		return quickScanState{}, err
+	}
+	zapretDir, wanIf, testQnum, err := resolveRuntimeParams()
+	if err != nil {
+		return quickScanState{}, err
+	}
+	q.mu.Lock()
+	q.loadLocked()
+	if q.state.Running || q.trying {
+		q.mu.Unlock()
+		return quickScanState{}, fmt.Errorf("a quick test is already running")
+	}
+	domainsStr := strings.Join(domains, " ")
+	_ = os.WriteFile(scanDomainsFile(), []byte(domainsStr+"\n"), 0644)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	q.cancel = cancel
+	q.state = quickScanState{
+		Running:     true,
+		Step:        0,
+		Total:       len(strategyPresets) + 1,
+		CurrentName: "Checking baseline (without bypass)",
+		Domains:     domainsStr,
+		Baseline:    []probeResult{},
+		Results:     []presetResult{},
+	}
+	snap := cloneState(q.state)
+	q.mu.Unlock()
+
+	go q.run(ctx, zapretDir, wanIf, testQnum, domains)
+	return snap, nil
+}
+
+func (q *quickScanMgr) run(ctx context.Context, zapretDir, wanIf string, testQnum int, domains []string) {
+	defer func() {
+		cleanupTestFirewall()
+		q.mu.Lock()
+		q.state.Running = false
+		q.state.CurrentName = ""
+		q.state.Finished = time.Now().Format(time.RFC3339)
+		q.cancel = nil
+		q.saveLocked()
+		q.mu.Unlock()
+	}()
+
+	// Step 0: baseline without bypass
+	if err := setupTestFirewall(wanIf, testQnum, false); err != nil {
+		q.mu.Lock()
+		q.state.Error = err.Error()
+		q.mu.Unlock()
+		return
+	}
+	base := probeDomainsMarked(ctx, domains)
+	if ctx.Err() != nil {
+		return
+	}
+	q.mu.Lock()
+	q.state.Baseline = base
+	q.state.Step = 1
+	q.mu.Unlock()
+
+	// Steps 1..N: isolated test queue for all curated presets
+	if err := setupTestFirewall(wanIf, testQnum, true); err != nil {
+		q.mu.Lock()
+		q.state.Error = err.Error()
+		q.mu.Unlock()
+		return
+	}
+	for i, pr := range strategyPresets {
+		if ctx.Err() != nil {
+			return
+		}
+		q.mu.Lock()
+		q.state.CurrentName = pr.Name
+		q.mu.Unlock()
+
+		res, err := runIsolatedStrategy(ctx, zapretDir, testQnum, pr.Strategy, domains)
+		if ctx.Err() != nil {
+			return
+		}
+		item := presetResult{
+			ID:          pr.ID,
+			Name:        pr.Name,
+			Description: pr.Description,
+			Strategy:    pr.Strategy,
+			Total:       len(domains),
+			Results:     res,
+		}
+		if err != nil {
+			item.Error = err.Error()
+			item.Results = []probeResult{}
+		} else {
+			item.Passed, item.Total, item.AvgMs = summarizeProbes(res)
+		}
+		q.mu.Lock()
+		q.state.Results = append(q.state.Results, item)
+		sortPresetResults(q.state.Results)
+		q.state.Step = i + 2
+		q.mu.Unlock()
+	}
+}
+
+func (q *quickScanMgr) Cancel() error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.cancel == nil {
+		return fmt.Errorf("no quick scan running")
+	}
+	q.cancel()
+	return nil
+}
+
+func (q *quickScanMgr) Try(ctx context.Context, strategy string, domainsRaw string) (presetResult, error) {
+	strategy = strings.TrimSpace(strategy)
+	if err := validateSettings(map[string]string{"STRATEGY": strategy}); err != nil {
+		return presetResult{}, err
+	}
+	domains, err := parseDomainsInput(domainsRaw)
+	if err != nil {
+		return presetResult{}, err
+	}
+	zapretDir, wanIf, testQnum, err := resolveRuntimeParams()
+	if err != nil {
+		return presetResult{}, err
+	}
+
+	q.mu.Lock()
+	q.loadLocked()
+	if q.state.Running || q.trying {
+		q.mu.Unlock()
+		return presetResult{}, fmt.Errorf("a quick test is already running")
+	}
+	q.trying = true
+	q.mu.Unlock()
+	defer func() {
+		cleanupTestFirewall()
+		q.mu.Lock()
+		q.trying = false
+		q.mu.Unlock()
+	}()
+
+	if err := setupTestFirewall(wanIf, testQnum, true); err != nil {
+		return presetResult{}, err
+	}
+	res, err := runIsolatedStrategy(ctx, zapretDir, testQnum, strategy, domains)
+	if err != nil {
+		return presetResult{}, err
+	}
+	passed, total, avgMs := summarizeProbes(res)
+	return presetResult{
+		Strategy: strategy,
+		Passed:   passed,
+		Total:    total,
+		AvgMs:    avgMs,
+		Results:  res,
+	}, nil
+}

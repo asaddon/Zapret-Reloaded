@@ -26,15 +26,17 @@ var uiFS embed.FS
 
 type server struct {
 	sess *sessionStore
+	qs   *quickScanMgr
 }
 
 func serve() error {
 	os.Setenv("PATH", "/sbin:/bin:/usr/sbin:/usr/bin:/opt/sbin:/opt/bin:"+os.Getenv("PATH"))
+	cleanupTestFirewall()
 	wc, err := loadWebConf()
 	if err != nil {
 		return fmt.Errorf("no login configured (%s): run 'zapret-reloaded-web passwd admin'", webConfPath())
 	}
-	s := &server{sess: newSessionStore()}
+	s := &server{sess: newSessionStore(), qs: newQuickScanMgr()}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("POST /api/login", s.login)
@@ -47,6 +49,12 @@ func serve() error {
 	mux.HandleFunc("PUT /api/settings", s.auth(s.putSettings))
 	mux.HandleFunc("GET /api/hostlist", s.auth(s.getHostlist))
 	mux.HandleFunc("PUT /api/hostlist", s.auth(s.putHostlist))
+
+	mux.HandleFunc("GET /api/presets", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, strategyPresets) }))
+	mux.HandleFunc("GET /api/quickscan", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.qs.State()) }))
+	mux.HandleFunc("POST /api/quickscan", s.auth(s.postQuickScan))
+	mux.HandleFunc("DELETE /api/quickscan", s.auth(s.deleteQuickScan))
+	mux.HandleFunc("POST /api/strategy/try", s.auth(s.tryStrategy))
 
 	mux.HandleFunc("GET /api/scan", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, getScan()) }))
 	mux.HandleFunc("POST /api/scan", s.auth(s.postScan))
@@ -383,6 +391,56 @@ func (s *server) putHostlist(w http.ResponseWriter, r *http.Request) {
 		out, _ = serviceAction("restart")
 	}
 	writeJSON(w, map[string]any{"ok": true, "lines": len(clean), "output": out})
+}
+
+func (s *server) postQuickScan(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Domains string }
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	st, err := s.qs.Start(req.Domains)
+	if err != nil {
+		code := http.StatusBadRequest
+		if strings.Contains(err.Error(), "already running") {
+			code = http.StatusConflict
+		}
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, st)
+}
+
+func (s *server) deleteQuickScan(w http.ResponseWriter, r *http.Request) {
+	if err := s.qs.Cancel(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *server) tryStrategy(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Strategy string `json:"strategy"`
+		Domains  string `json:"domains"`
+	}
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if strings.TrimSpace(req.Domains) == "" {
+		req.Domains = scanDomains()
+	}
+	res, err := s.qs.Try(r.Context(), req.Strategy, req.Domains)
+	if err != nil {
+		code := http.StatusBadRequest
+		if strings.Contains(err.Error(), "already running") {
+			code = http.StatusConflict
+		}
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, res)
 }
 
 func (s *server) postScan(w http.ResponseWriter, r *http.Request) {
