@@ -77,10 +77,11 @@ func serve() error {
 			http.NotFound(w, r)
 			return
 		}
-		// SPA: unknown paths serve index.html
+		// redirect unknown paths to / (navigation uses hash fragments)
 		if r.URL.Path != "/" {
-			if _, err := fs.Stat(sub, strings.TrimPrefix(r.URL.Path, "/")); err != nil {
-				r.URL.Path = "/"
+			if fi, err := fs.Stat(sub, strings.TrimPrefix(r.URL.Path, "/")); err != nil || fi.IsDir() {
+				http.Redirect(w, r, "/", http.StatusFound)
+				return
 			}
 		}
 		if r.URL.Path == "/" {
