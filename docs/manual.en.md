@@ -664,6 +664,7 @@ General parameters for all versions - nfqws2, dvtws2, winws2.
  --daemon                                               ; detach from the console (daemonize)
  --chdir[=path]                                         ; change current directory. if no path specified use the executable file directory - EXEDIR
  --pidfile=<filename>                                   ; write PID to a file
+ --ready-fd=<int>                                       ; pipe fd to write pid + "\n" after init is complete
  --ctrack-timeouts=S:E:F[:U]                            ; conntrack timeouts for tcp stages (SYN, ESTABLISHED, FIN) and for udp
  --ctrack-disable=[0|1]                                 ; 1 disables conntrack
  --payload-disable=[type[,type]]                        ; do not discover these payload types. for available payload types see '--payload'. disable all if no argument.
@@ -1200,6 +1201,7 @@ The following table describes which modules remain in the stripped down version 
 | posix.fcntl    | all |
 | posix.glob     | all |
 | posix.libgen   | all |
+| posix.poll     | all |
 | posix.signal   | all |
 | posix.stdio    | all |
 | posix.stdlib   | getenv, setenv, realpath |
@@ -2790,7 +2792,8 @@ Performs a linear search in table `a` for value `v`. `array_field_search` assume
 function array_append(...)
 ```
 
-Appends elements from all table arguments. All tables must have numeric indices.
+Concatenates elements from all the provided tables into a single table and returns it. All tables use numeric indices.
+Arguments may also be non-table values; in such cases, each is treated as a single-element table containing that value.
 
 ### table_append
 
