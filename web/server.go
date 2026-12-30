@@ -56,7 +56,6 @@ func serve() error {
 	mux.HandleFunc("POST /api/strategy/test", s.auth(s.testStrategy))
 
 	mux.HandleFunc("POST /api/check", s.auth(s.check))
-	mux.HandleFunc("POST /api/ipfix", s.auth(s.ipfix))
 	mux.HandleFunc("GET /api/logs", s.auth(s.logs))
 	mux.HandleFunc("GET /api/update", s.auth(s.getUpdate))
 	mux.HandleFunc("POST /api/update", s.auth(s.postUpdate))
@@ -458,21 +457,7 @@ func (s *server) check(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "enter a valid domain, e.g. example.com")
 		return
 	}
-	out, err := run(120*time.Second, "sh", p("ipfix-scan.sh"), "check", strings.TrimSpace(req.Domain))
-	writeJSON(w, map[string]any{"ok": err == nil, "output": out})
-}
-
-func (s *server) ipfix(w http.ResponseWriter, r *http.Request) {
-	var req struct{ On bool }
-	if readBody(r, &req) != nil {
-		writeErr(w, http.StatusBadRequest, "bad request")
-		return
-	}
-	arg := "off"
-	if req.On {
-		arg = "on"
-	}
-	out, err := run(15*time.Second, "sh", p("ipfix-scan.sh"), arg)
+	out, err := run(120*time.Second, "sh", p("site-check.sh"), strings.TrimSpace(req.Domain))
 	writeJSON(w, map[string]any{"ok": err == nil, "output": out})
 }
 
@@ -481,8 +466,6 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Query().Get("src") {
 	case "scan":
 		lines = tailLines(bcLog(), 300)
-	case "ipfix":
-		lines = tailLines("/tmp/zapret-reloaded-ipfix.log", 300)
 	case "update":
 		lines = tailLines(updateLogFile(), 300)
 	default:

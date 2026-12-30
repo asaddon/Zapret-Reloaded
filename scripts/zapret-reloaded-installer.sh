@@ -172,9 +172,12 @@ fetch_and_install()
 	# scripts live in the addon dir; user data (config, lists) is never overwritten.
 	# replace via temp file + mv so running scripts/binaries keep their old inode (no "text file busy",
 	# and this installer is not rewritten underneath the shell that is executing it)
-	for i in zapret-reloaded.sh blockcheck-run.sh ipfix-scan.sh zapret-reloaded-installer.sh; do
+	for i in zapret-reloaded.sh blockcheck-run.sh site-check.sh zapret-reloaded-installer.sh; do
 		[ -f "$src/scripts/$i" ] && install_file "$src/scripts/$i" "$ADDON_DIR/$i"
 	done
+	# remove legacy background site scanner if present
+	cru d ipfix 2>/dev/null
+	rm -f "$ADDON_DIR/ipfix-scan.sh" "$ADDON_DIR/ipfix.enabled"
 	[ -f "$src/zapret-reloaded-web" ] && install_file "$src/zapret-reloaded-web" "$new_bin/zapret-reloaded-web"
 	chmod +x "$new_bin/engine/nfq2/nfqws2"
 	echo "$new_bin" > "$BIN_DIR_FILE"
@@ -286,7 +289,7 @@ do_uninstall()
 {
 	ask "Remove Zapret-Reloaded and its firewall rules?" || return 0
 	[ -x "$CTL" ] && "$CTL" stop temp >/dev/null 2>&1
-	[ -x "$ADDON_DIR/ipfix-scan.sh" ] && "$ADDON_DIR/ipfix-scan.sh" cron-off >/dev/null 2>&1
+	cru d ipfix 2>/dev/null
 	scan_running && kill "$(cat "$BC_PID")" 2>/dev/null
 	[ -x "$WEB" ] && "$WEB" stop >/dev/null 2>&1
 	hooks_remove
@@ -294,7 +297,7 @@ do_uninstall()
 	if ask "Also delete your config and lists in $ADDON_DIR?"; then
 		rm -rf "$ENGINE_DIR" "$WEB" "$ADDON_DIR"
 	else
-		rm -rf "$ENGINE_DIR" "$WEB" "$BIN_DIR_FILE" "$VERSION_FILE" "$CTL" "$ADDON_DIR/blockcheck-run.sh" "$ADDON_DIR/ipfix-scan.sh"
+		rm -rf "$ENGINE_DIR" "$WEB" "$BIN_DIR_FILE" "$VERSION_FILE" "$CTL" "$ADDON_DIR/blockcheck-run.sh" "$ADDON_DIR/site-check.sh" "$ADDON_DIR/ipfix-scan.sh" "$ADDON_DIR/ipfix.enabled"
 	fi
 	is_usb_dir "$BIN_DIR" && rmdir "$BIN_DIR" 2>/dev/null || true
 	say "Zapret-Reloaded removed"
@@ -489,7 +492,7 @@ menu()
 			2) "$CTL" start ;;
 			3) "$CTL" stop ;;
 			4) "$CTL" restart ;;
-			5) printf 'domain: '; read -r d; "$ADDON_DIR/ipfix-scan.sh" check "$d" ;;
+			5) printf 'domain: '; read -r d; "$ADDON_DIR/site-check.sh" "$d" ;;
 			6) strategy_menu ;;
 			7) ${EDITOR:-vi} "$ADDON_DIR/config"; ask "Restart now?" && "$CTL" restart ;;
 			8) do_update ;;

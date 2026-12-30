@@ -58,7 +58,6 @@ export default function Tools() {
       >
         <Tabs value={src} onChange={(_, v) => setSrc(v)} sx={{ mb: 2 }} variant="scrollable">
           <Tab value="syslog" label="Zapret-Reloaded" />
-          <Tab value="ipfix" label="Site scanner" />
           <Tab value="scan" label="Last strategy scan" />
           <Tab value="update" label="Last update" />
         </Tabs>

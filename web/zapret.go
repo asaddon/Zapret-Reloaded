@@ -212,7 +212,6 @@ type status struct {
 	Rules       []ruleCounter     `json:"rules"`
 	Strategy    string            `json:"strategy"`
 	Scope       string            `json:"scope"`
-	IpfixOn     bool              `json:"ipfixOn"`
 	ScanRunning bool              `json:"scanRunning"`
 	Router      map[string]string `json:"router"`
 	Config      map[string]string `json:"config"`
@@ -251,8 +250,6 @@ func getStatus() (status, error) {
 		}
 	}
 	s.Rules = ruleCounters()
-	_, err = os.Stat(p("ipfix.enabled"))
-	s.IpfixOn = err == nil
 	_, s.ScanRunning = runningPid(bcPidFile())
 	s.Router = map[string]string{"model": nvram("productid"), "firmware": nvram("buildno"), "lan": nvram("lan_ipaddr")}
 	return s, nil

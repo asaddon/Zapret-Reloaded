@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  Alert, Box, Button, Card, CardContent, Grid, LinearProgress, Stack, Switch, Tooltip, Typography,
+  Alert, Box, Button, Card, CardContent, Grid, LinearProgress, Stack, Tooltip, Typography,
 } from '@mui/material'
 import PlayIcon from '@mui/icons-material/PlayArrowRounded'
 import StopIcon from '@mui/icons-material/StopRounded'
@@ -45,16 +45,6 @@ export default function Dashboard() {
       setBusy('')
       qc.invalidateQueries({ queryKey: ['status'] })
     }
-  }
-
-  const toggleIpfix = async (on: boolean) => {
-    try {
-      await api('/ipfix', 'POST', { on })
-      toast(on ? 'Site scanner enabled' : 'Site scanner disabled')
-    } catch (e: any) {
-      toast(e.message, 'error')
-    }
-    qc.invalidateQueries({ queryKey: ['status'] })
   }
 
   if (st.isLoading) return <LinearProgress />
@@ -119,33 +109,18 @@ export default function Dashboard() {
         </Grid>
       </Grid>
 
-      <Grid container spacing={2}>
-        <Grid size={{ xs: 12, md: 6 }}>
-          <Section title="Network">
-            <Stack spacing={1}>
-              <Row k="WAN interface" v={s.wanIf || '?'} />
-              <Row k="NFQUEUE number" v={s.queue} />
-              <Row k="TCP ports" v={s.config.PORTS_TCP} />
-              <Row k="Scope" v={s.scope ? `only ${s.scope} (test mode)` : 'whole network'} />
-              <Row
-                k="Autostart"
-                v={<StateChip on={s.autostart} onLabel="Enabled" offLabel="Disabled" />}
-              />
-            </Stack>
-          </Section>
-        </Grid>
-        <Grid size={{ xs: 12, md: 6 }}>
-          <Section title="Site scanner" subtitle="Background check every 10 min for sites blocked by IP (report only)">
-            <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-              <Typography>{s.ipfixOn ? 'Enabled' : 'Disabled'}</Typography>
-              <Switch checked={s.ipfixOn} onChange={(e) => toggleIpfix(e.target.checked)} />
-            </Stack>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-              Results are under Tools → Logs → Site scanner.
-            </Typography>
-          </Section>
-        </Grid>
-      </Grid>
+      <Section title="Network">
+        <Stack spacing={1}>
+          <Row k="WAN interface" v={s.wanIf || '?'} />
+          <Row k="NFQUEUE number" v={s.queue} />
+          <Row k="TCP ports" v={s.config.PORTS_TCP} />
+          <Row k="Scope" v={s.scope ? `only ${s.scope} (test mode)` : 'whole network'} />
+          <Row
+            k="Autostart"
+            v={<StateChip on={s.autostart} onLabel="Enabled" offLabel="Disabled" />}
+          />
+        </Stack>
+      </Section>
 
       <Section title="Active strategy" subtitle="Change it on the Strategy tab">
         <Tooltip title="DPI desync options">

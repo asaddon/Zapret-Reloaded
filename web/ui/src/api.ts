@@ -47,7 +47,6 @@ export interface Status {
   rules: RuleCounter[] | null
   strategy: string
   scope: string
-  ipfixOn: boolean
   scanRunning: boolean
   router: Record<string, string>
   config: Record<string, string>

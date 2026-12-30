@@ -143,8 +143,6 @@ do_start()
 {
 	load_config; init_chains
 	daemon_start && fw_add && log "started (wan=$WAN_IF queue=$QNUM)"
-	# optional site-failure scanner schedule (see ipfix-scan.sh on|off)
-	[ -f "$ADDON_DIR/ipfix.enabled" ] && [ -x "$ADDON_DIR/ipfix-scan.sh" ] && "$ADDON_DIR/ipfix-scan.sh" cron-on >/dev/null 2>&1
 }
 
 case "$1" in
@@ -200,7 +198,6 @@ case "$1" in
 		[ -f "$DISABLED" ] && echo "autostart: DISABLED (run '$0 start' to re-enable)" || echo "autostart: enabled"
 		echo "firewall rules: $({ ipt -S $CHAIN_OUT; ipt -S $CHAIN_IN; } 2>/dev/null | grep -c NFQUEUE) queue rule(s), queue $QNUM, wan $WAN_IF"
 		echo "strategy: $STRATEGY"
-		cru l 2>/dev/null | grep -q ipfix && echo "site scanner: scheduled" || echo "site scanner: off (ipfix-scan.sh check <domain> to test a site)"
 		;;
 	*)
 		echo "Usage: $0 {start|stop|restart|status|boot|fwrules|post-mount|unmount}"
