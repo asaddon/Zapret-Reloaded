@@ -65,6 +65,7 @@ func serve() error {
 
 	mux.HandleFunc("POST /api/check", s.auth(s.check))
 	mux.HandleFunc("GET /api/logs", s.auth(s.logs))
+	mux.HandleFunc("DELETE /api/logs", s.auth(s.clearLogs))
 	mux.HandleFunc("GET /api/update", s.auth(s.getUpdate))
 	mux.HandleFunc("POST /api/update", s.auth(s.postUpdate))
 	mux.HandleFunc("POST /api/password", s.auth(s.password))
@@ -519,6 +520,53 @@ func (s *server) check(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": err == nil, "output": out})
 }
 
+const syslogOffsetFile = "/tmp/zapret-reloaded-syslog.offset"
+
+func tailSyslogSinceOffset(path string, maxLines int) []string {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return []string{}
+	}
+	var offset int64
+	if ob, err := os.ReadFile(syslogOffsetFile); err == nil {
+		offset, _ = strconv.ParseInt(strings.TrimSpace(string(ob)), 10, 64)
+	}
+	if offset < 0 || fi.Size() < offset {
+		offset = 0
+		_ = os.Remove(syslogOffsetFile)
+	}
+	if fi.Size() == offset {
+		return []string{}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return []string{}
+	}
+	defer f.Close()
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return []string{}
+		}
+	}
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return []string{}
+	}
+	var lines []string
+	for _, l := range strings.Split(strings.TrimRight(strings.ReplaceAll(string(b), "\r", ""), "\n"), "\n") {
+		if l != "" && (strings.Contains(l, "zapret-reloaded") || strings.Contains(l, "nfqws2")) {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	if lines == nil {
+		return []string{}
+	}
+	return lines
+}
+
 func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	var lines []string
 	switch r.URL.Query().Get("src") {
@@ -527,20 +575,37 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	case "update":
 		lines = tailLines(updateLogFile(), 300)
 	default:
-		all := tailLines("/tmp/syslog.log", 3000)
-		for _, l := range all {
-			if strings.Contains(l, "zapret-reloaded") || strings.Contains(l, "nfqws2") {
-				lines = append(lines, l)
-			}
-		}
-		if len(lines) > 300 {
-			lines = lines[len(lines)-300:]
-		}
+		lines = tailSyslogSinceOffset("/tmp/syslog.log", 300)
 	}
 	if lines == nil {
 		lines = []string{}
 	}
 	writeJSON(w, map[string]any{"lines": lines})
+}
+
+func (s *server) clearLogs(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("src") {
+	case "scan":
+		if err := os.Truncate(bcLog(), 0); err != nil && !os.IsNotExist(err) {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	case "update":
+		if err := os.Truncate(updateLogFile(), 0); err != nil && !os.IsNotExist(err) {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	default:
+		var size int64
+		if fi, err := os.Stat("/tmp/syslog.log"); err == nil {
+			size = fi.Size()
+		}
+		if err := os.WriteFile(syslogOffsetFile, []byte(strconv.FormatInt(size, 10)), 0644); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func (s *server) getUpdate(w http.ResponseWriter, r *http.Request) {

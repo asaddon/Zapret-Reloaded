@@ -2,13 +2,16 @@ import { useState } from 'react'
 import { Button, LinearProgress, Stack, Tab, Tabs, TextField } from '@mui/material'
 import SearchIcon from '@mui/icons-material/SearchRounded'
 import RefreshIcon from '@mui/icons-material/RefreshRounded'
-import { useQuery } from '@tanstack/react-query'
+import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api'
 import { LogBox, Mono, Section, toast } from '../components'
 
 export default function Tools() {
+  const qc = useQueryClient()
   const [domain, setDomain] = useState('')
   const [checking, setChecking] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const [output, setOutput] = useState('')
   const [src, setSrc] = useState('syslog')
   const logs = useQuery({
@@ -28,6 +31,20 @@ export default function Tools() {
       toast(err.message, 'error')
     } finally {
       setChecking(false)
+    }
+  }
+
+  const clearLog = async () => {
+    setClearing(true)
+    try {
+      await api(`/logs?src=${src}`, 'DELETE')
+      qc.invalidateQueries({ queryKey: ['logs', src] })
+      qc.invalidateQueries({ queryKey: ['update'] })
+      toast('Log cleared')
+    } catch (err: any) {
+      toast(err.message, 'error')
+    } finally {
+      setClearing(false)
     }
   }
 
@@ -51,9 +68,20 @@ export default function Tools() {
       <Section
         title="Logs"
         action={
-          <Button size="small" startIcon={<RefreshIcon />} onClick={() => logs.refetch()}>
-            Refresh
-          </Button>
+          <Stack direction="row" spacing={1}>
+            <Button
+              size="small"
+              color="inherit"
+              startIcon={<DeleteIcon />}
+              disabled={clearing || !(logs.data?.lines?.length)}
+              onClick={clearLog}
+            >
+              Clear
+            </Button>
+            <Button size="small" startIcon={<RefreshIcon />} onClick={() => logs.refetch()}>
+              Refresh
+            </Button>
+          </Stack>
         }
       >
         <Tabs value={src} onChange={(_, v) => setSrc(v)} sx={{ mb: 2 }} variant="scrollable">
