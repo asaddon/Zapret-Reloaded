@@ -157,6 +157,7 @@ jobs:
       - name: Package
         env:
           ARCH: ${{ matrix.arch }}
+          VER: ${{ github.ref_name }}
         run: |
           P=zapret-reloaded
           mkdir -p pkg/$P
@@ -168,8 +169,8 @@ jobs:
           cp -r src/scripts pkg/$P/
           cp -r src/blockcheck2.sh src/blockcheck2.d src/common src/config.default pkg/$P/
           cp src/docs/LICENSE.txt pkg/$P/
-          tar -C pkg -czf zapret-reloaded-$ARCH.tar.gz $P
-          sha256sum zapret-reloaded-$ARCH.tar.gz > zapret-reloaded-$ARCH.tar.gz.sha256
+          tar -C pkg -czf zapret-reloaded-$VER-$ARCH.tar.gz $P
+          sha256sum zapret-reloaded-$VER-$ARCH.tar.gz > zapret-reloaded-$VER-$ARCH.tar.gz.sha256
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
@@ -190,4 +191,6 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v3
         with:
+          name: Zapret-Reloaded ${{ github.ref_name }}
+          generate_release_notes: true
           files: zapret-reloaded-*.tar.gz*

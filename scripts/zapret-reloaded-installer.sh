@@ -144,8 +144,11 @@ fetch_and_install()
 
 	rm -rf "$TMP"; mkdir -p "$TMP" || die "cannot create $TMP"
 	base="https://github.com/$REPO/releases/download/$tag"
-	pkg="zapret-reloaded-$arch.tar.gz"
-	curl -fsSL --connect-timeout 15 "$base/$pkg" -o "$TMP/$pkg" || die "download failed: $base/$pkg"
+	pkg="zapret-reloaded-$tag-$arch.tar.gz"
+	if ! curl -fsSL --connect-timeout 15 "$base/$pkg" -o "$TMP/$pkg" 2>/dev/null; then
+		pkg="zapret-reloaded-$arch.tar.gz"
+		curl -fsSL --connect-timeout 15 "$base/$pkg" -o "$TMP/$pkg" || die "download failed: $base/$pkg"
+	fi
 	curl -fsSL --connect-timeout 15 "$base/$pkg.sha256" -o "$TMP/$pkg.sha256" || die "checksum download failed"
 	want=$(awk '{print $1}' "$TMP/$pkg.sha256")
 	got=$(openssl dgst -sha256 "$TMP/$pkg" | awk '{print $NF}')
