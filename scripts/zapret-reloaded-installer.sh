@@ -77,7 +77,7 @@ detect_arch()
 
 latest_tag()
 {
-	curl -fsSL --connect-timeout 15 "https://api.github.com/repos/$REPO/releases" 2>/dev/null \
+	curl -fsSL --connect-timeout 15 "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
 		| grep -E '"tag_name": *"(r[0-9]|reloaded-v)[^"]*"' | head -1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/'
 }
 

@@ -563,7 +563,7 @@ func revertStrategy() error {
 // ---------------- updates ----------------
 
 func latestRelease() (string, error) {
-	out, err := run(20*time.Second, "curl", "-fsSL", "--connect-timeout", "10", "https://api.github.com/repos/asaddon/Zapret-Reloaded/releases")
+	out, err := run(20*time.Second, "curl", "-fsSL", "--connect-timeout", "10", "https://api.github.com/repos/asaddon/Zapret-Reloaded/releases/latest")
 	if err != nil {
 		return "", fmt.Errorf("cannot reach GitHub")
 	}
