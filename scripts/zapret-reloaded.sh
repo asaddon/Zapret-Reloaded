@@ -8,6 +8,9 @@
 # - config: /jffs/addons/zapret-reloaded/config (created with defaults on first run)
 
 ADDON_DIR=/jffs/addons/zapret-reloaded
+BIN_DIR=$(cat "$ADDON_DIR/bin_dir" 2>/dev/null)
+[ -n "$BIN_DIR" ] || BIN_DIR="$ADDON_DIR"
+WEB="$BIN_DIR/zapret-reloaded-web"
 # env overrides allow a second, isolated instance (used for strategy testing)
 CONFIG="${ZR_CONFIG:-$ADDON_DIR/config}"
 PIDFILE="${ZR_PID:-/tmp/zapret-reloaded.pid}"
@@ -16,9 +19,10 @@ CHAIN="${ZR_CHAIN:-ZAPRET_RELOADED}"
 write_default_config()
 {
 	mkdir -p "$ADDON_DIR"
-	cat >"$CONFIG" <<'EOF'
-# Zapret-Reloaded settings
-ZAPRET_DIR=$ADDON_DIR/engine
+	{
+		printf '# Zapret-Reloaded settings\n'
+		printf 'ZAPRET_DIR=%s/engine\n' "$BIN_DIR"
+		cat <<'EOF'
 QNUM=300
 DESYNC_MARK=0x60000000
 # empty = autodetect from nvram (ppp0 for PPPoE, else wan0 ifname)
@@ -37,6 +41,7 @@ SCOPE_IP=
 # Use the installer menu > 'Find best strategy' or the web dashboard to scan for your connection.
 STRATEGY='--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5 --payload=http_req --lua-desync=fake:blob=fake_default_http:ip_ttl=5'
 EOF
+	} >"$CONFIG"
 }
 
 load_config()
@@ -131,6 +136,9 @@ DISABLED="$ADDON_DIR/disabled"
 
 init_chains() { CHAIN_OUT=${CHAIN}_OUT; CHAIN_IN=${CHAIN}_IN; }
 
+web_start() { [ -x "$WEB" ] && [ -f "$ADDON_DIR/web.json" ] && "$WEB" start >/dev/null 2>&1; }
+web_stop()  { [ -x "$WEB" ] && "$WEB" stop >/dev/null 2>&1; }
+
 do_start()
 {
 	load_config; init_chains
@@ -146,9 +154,27 @@ case "$1" in
 		do_start
 		;;
 	boot)
-		# for boot / firewall-start hooks: start unless the user stopped it on purpose
+		# for boot / post-mount hooks: start dashboard, and start engine unless stopped on purpose
+		web_start
 		[ -f "$DISABLED" ] && exit 0
+		load_config; init_chains
+		[ -x "$NFQWS2" ] || exit 0
 		do_start
+		;;
+	post-mount)
+		# called by /jffs/scripts/post-mount with the mounted path as $2
+		real=$(readlink -f "$BIN_DIR" 2>/dev/null)
+		if [ -z "$2" ] || [ "$real" = "$2" ] || [ "${real#$2/}" != "$real" ]; then
+			"$0" boot
+		fi
+		;;
+	unmount)
+		# called by /jffs/scripts/unmount with the path being unmounted as $2
+		real=$(readlink -f "$BIN_DIR" 2>/dev/null)
+		if [ -n "$2" ] && { [ "$real" = "$2" ] || [ "${real#$2/}" != "$real" ]; }; then
+			web_stop
+			"$0" stop temp
+		fi
 		;;
 	fwrules)
 		# re-add firewall rules only if the daemon is running
@@ -177,7 +203,7 @@ case "$1" in
 		cru l 2>/dev/null | grep -q ipfix && echo "site scanner: scheduled" || echo "site scanner: off (ipfix-scan.sh check <domain> to test a site)"
 		;;
 	*)
-		echo "Usage: $0 {start|stop|restart|status|boot|fwrules}"
+		echo "Usage: $0 {start|stop|restart|status|boot|fwrules|post-mount|unmount}"
 		exit 1
 		;;
 esac

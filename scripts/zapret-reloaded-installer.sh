@@ -11,13 +11,44 @@
 
 REPO="asaddon/Zapret-Reloaded"
 ADDON_DIR=/jffs/addons/zapret-reloaded
-ENGINE_DIR=$ADDON_DIR/engine
+BIN_DIR_FILE=$ADDON_DIR/bin_dir
 SELF=$ADDON_DIR/zapret-reloaded-installer.sh
 CTL=$ADDON_DIR/zapret-reloaded.sh
-WEB=$ADDON_DIR/zapret-reloaded-web
 VERSION_FILE=$ADDON_DIR/version
 TAG="#zapret-reloaded#"
 TMP=/tmp/zapret-reloaded-install
+
+load_bin_dir()
+{
+	BIN_DIR=$(cat "$BIN_DIR_FILE" 2>/dev/null)
+	[ -n "$BIN_DIR" ] || BIN_DIR="$ADDON_DIR"
+	ENGINE_DIR=$BIN_DIR/engine
+	WEB=$BIN_DIR/zapret-reloaded-web
+}
+load_bin_dir
+
+is_usb_dir() { [ "$1" != "$ADDON_DIR" ]; }
+free_kb() { df -k "$1" 2>/dev/null | awk 'END {print $(NF-2)}'; }
+
+detect_bin_dir()
+{
+	# prefer mounted Entware USB (/opt -> /tmp/mnt/*)
+	if [ -d /opt/bin ]; then
+		case "$(readlink -f /opt 2>/dev/null)" in
+			/tmp/mnt/*)
+				mkdir -p /opt/share/zapret-reloaded 2>/dev/null && [ -w /opt/share/zapret-reloaded ] && { echo /opt/share/zapret-reloaded; return; }
+				;;
+		esac
+	fi
+	# else any mounted ext2/3/4 USB drive
+	local mnt
+	mnt=$(awk '$2 ~ /^\/tmp\/mnt\// && $3 ~ /^ext[234]$/ {print $2; exit}' /proc/mounts 2>/dev/null)
+	if [ -n "$mnt" ] && [ -w "$mnt" ]; then
+		mkdir -p "$mnt/zapret-reloaded" 2>/dev/null && [ -w "$mnt/zapret-reloaded" ] && { echo "$mnt/zapret-reloaded"; return; }
+	fi
+	# fallback to internal JFFS
+	echo "$ADDON_DIR"
+}
 
 say()  { echo "$*"; }
 die()  { echo "ERROR: $*" >&2; rm -rf "$TMP"; exit 1; }
@@ -87,16 +118,28 @@ hook_remove()
 hooks_remove()
 {
 	hook_remove services-start "$CTL boot"
+	hook_remove services-start "$ADDON_DIR/zapret-reloaded-web start"
 	hook_remove firewall-start "$CTL fwrules"
-	hook_remove services-start "$WEB start"
+	hook_remove post-mount "$CTL post-mount \"\$1\""
+	hook_remove unmount "$CTL unmount \"\$1\""
 }
 
 fetch_and_install()
 {
-	local arch tag base pkg sum want got
+	local arch tag base pkg sum want got old_bin new_bin avail
 	arch=$(detect_arch) || die "unsupported CPU architecture: $(uname -m)"
 	tag=${1:-$(latest_tag)}
 	[ -n "$tag" ] || die "no release found for $REPO (has a reloaded-v* tag been published?)"
+
+	old_bin="$BIN_DIR"
+	new_bin=$(detect_bin_dir)
+	if [ "$new_bin" != "$old_bin" ] || [ ! -d "$new_bin/engine" ]; then
+		avail=$(free_kb "$new_bin")
+		if [ -n "$avail" ] && [ "$avail" -lt 10240 ]; then
+			die "not enough free space on $new_bin (${avail} KB free, need 10240 KB)"
+		fi
+	fi
+	is_usb_dir "$new_bin" && say "storage: $new_bin (USB)" || say "storage: $new_bin (JFFS)"
 	say "release $tag, architecture $arch"
 
 	rm -rf "$TMP"; mkdir -p "$TMP" || die "cannot create $TMP"
@@ -117,11 +160,14 @@ fetch_and_install()
 	local was_running=0
 	[ -x "$CTL" ] && "$CTL" status 2>/dev/null | grep -q 'Zapret-Reloaded: running' && was_running=1
 	[ -x "$CTL" ] && "$CTL" stop temp >/dev/null 2>&1
+	if [ "$old_bin" != "$new_bin" ] && [ -x "$old_bin/zapret-reloaded-web" ]; then
+		"$old_bin/zapret-reloaded-web" stop >/dev/null 2>&1
+	fi
 
-	mkdir -p "$ADDON_DIR"
-	rm -rf "$ENGINE_DIR"; mkdir -p "$ENGINE_DIR"
+	mkdir -p "$ADDON_DIR" "$new_bin"
+	rm -rf "$new_bin/engine"; mkdir -p "$new_bin/engine"
 	for i in nfq2 lua files blockcheck2.sh blockcheck2.d common config.default LICENSE.txt; do
-		[ -e "$src/$i" ] && cp -R "$src/$i" "$ENGINE_DIR/"
+		[ -e "$src/$i" ] && cp -R "$src/$i" "$new_bin/engine/"
 	done
 	# scripts live in the addon dir; user data (config, lists) is never overwritten.
 	# replace via temp file + mv so running scripts/binaries keep their old inode (no "text file busy",
@@ -129,14 +175,36 @@ fetch_and_install()
 	for i in zapret-reloaded.sh blockcheck-run.sh ipfix-scan.sh zapret-reloaded-installer.sh; do
 		[ -f "$src/scripts/$i" ] && install_file "$src/scripts/$i" "$ADDON_DIR/$i"
 	done
-	[ -f "$src/zapret-reloaded-web" ] && install_file "$src/zapret-reloaded-web" "$WEB"
-	chmod +x "$ENGINE_DIR/nfq2/nfqws2"
+	[ -f "$src/zapret-reloaded-web" ] && install_file "$src/zapret-reloaded-web" "$new_bin/zapret-reloaded-web"
+	chmod +x "$new_bin/engine/nfq2/nfqws2"
+	echo "$new_bin" > "$BIN_DIR_FILE"
+	load_bin_dir
+	if [ "$old_bin" != "$new_bin" ]; then
+		rm -rf "$old_bin/engine" "$old_bin/zapret-reloaded-web"
+		is_usb_dir "$old_bin" && rmdir "$old_bin" 2>/dev/null || true
+		if [ -f "$ADDON_DIR/config" ]; then
+			local cur_zd
+			cur_zd=$(grep '^ZAPRET_DIR=' "$ADDON_DIR/config" | head -1 | cut -d= -f2-)
+			case "$cur_zd" in
+				"$old_bin/engine"|"\$ADDON_DIR/engine"|'"$ADDON_DIR/engine"'|"'$old_bin'/engine")
+					sed -i "s|^ZAPRET_DIR=.*|ZAPRET_DIR=$new_bin/engine|" "$ADDON_DIR/config"
+					;;
+			esac
+		fi
+	fi
 	echo "$tag" > "$VERSION_FILE"
 	rm -rf "$TMP"
 
+	hook_remove services-start "$ADDON_DIR/zapret-reloaded-web start"
 	hook_add services-start "$CTL boot"
 	hook_add firewall-start "$CTL fwrules"
-	[ -x "$WEB" ] && hook_add services-start "$WEB start"
+	if is_usb_dir "$BIN_DIR"; then
+		hook_add post-mount "$CTL post-mount \"\$1\""
+		hook_add unmount "$CTL unmount \"\$1\""
+	else
+		hook_remove post-mount "$CTL post-mount \"\$1\""
+		hook_remove unmount "$CTL unmount \"\$1\""
+	fi
 	[ -d /opt/bin ] && ln -sf "$SELF" /opt/bin/zapret-reloaded
 
 	# first run writes the default config
@@ -208,7 +276,7 @@ do_update()
 	cur=$(installed_version); new=$(latest_tag)
 	[ -n "$cur" ] || die "not installed"
 	[ -n "$new" ] || die "could not query latest release"
-	if [ "$cur" = "$new" ]; then say "already up to date ($cur)"; return 0; fi
+	if [ "$cur" = "$new" ] && [ "$1" != --force ] && [ "$1" != -f ]; then say "already up to date ($cur)"; return 0; fi
 	say "updating $cur -> $new"
 	fetch_and_install "$new"
 	say "updated to $(installed_version)"
@@ -224,10 +292,11 @@ do_uninstall()
 	hooks_remove
 	[ -L /opt/bin/zapret-reloaded ] && rm -f /opt/bin/zapret-reloaded
 	if ask "Also delete your config and lists in $ADDON_DIR?"; then
-		rm -rf "$ADDON_DIR"
+		rm -rf "$ENGINE_DIR" "$WEB" "$ADDON_DIR"
 	else
-		rm -rf "$ENGINE_DIR" "$VERSION_FILE" "$CTL" "$WEB" "$ADDON_DIR/blockcheck-run.sh" "$ADDON_DIR/ipfix-scan.sh"
+		rm -rf "$ENGINE_DIR" "$WEB" "$BIN_DIR_FILE" "$VERSION_FILE" "$CTL" "$ADDON_DIR/blockcheck-run.sh" "$ADDON_DIR/ipfix-scan.sh"
 	fi
+	is_usb_dir "$BIN_DIR" && rmdir "$BIN_DIR" 2>/dev/null || true
 	say "Zapret-Reloaded removed"
 }
 
@@ -397,6 +466,7 @@ web_menu()
 do_status()
 {
 	say "version: $(installed_version)"
+	say "storage: $BIN_DIR"
 	[ -x "$CTL" ] && "$CTL" status
 	[ -x "$WEB" ] && "$WEB" status
 }
@@ -432,7 +502,7 @@ menu()
 
 case "$1" in
 	install)   do_install ;;
-	update)    do_update ;;
+	update)    do_update "$2" ;;
 	uninstall) do_uninstall ;;
 	status)    do_status ;;
 	strategy)

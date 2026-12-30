@@ -5,7 +5,8 @@
 
 D=/jffs/addons/zapret-reloaded
 CTL=$D/zapret-reloaded.sh
-ENGINEDIR=$D/engine
+ENGINEDIR=$( ADDON_DIR=$D; . "$D/config" 2>/dev/null; echo "$ZAPRET_DIR" )
+[ -n "$ENGINEDIR" ] || ENGINEDIR="$D/engine"
 LOG=/tmp/zapret-reloaded-blockcheck.log
 SUMMARY=$D/blockcheck-summary.txt
 STATUS=$D/blockcheck-status.txt
