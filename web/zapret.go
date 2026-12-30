@@ -79,7 +79,7 @@ func readConfig() (map[string]string, error) {
 		// let the control script create the default config
 		_, _ = run(10*time.Second, "sh", ctlPath(), "status")
 	}
-	script := ". \"$1\" >/dev/null 2>&1; ADDON_DIR=" + shQuote(addonDir) + "; [ -z \"$STRATEGY\" ] && [ -n \"$NFQWS2_STRATEGY\" ] && STRATEGY=\"$NFQWS2_STRATEGY\"; for k in " + strings.Join(configKeys, " ") + "; do eval \"v=\\$$k\"; printf '%s=%s\\0' \"$k\" \"$v\"; done"
+	script := "ADDON_DIR=" + shQuote(addonDir) + "; . \"$1\" >/dev/null 2>&1; [ -z \"$STRATEGY\" ] && [ -n \"$NFQWS2_STRATEGY\" ] && STRATEGY=\"$NFQWS2_STRATEGY\"; for k in " + strings.Join(configKeys, " ") + "; do eval \"v=\\$$k\"; printf '%s=%s\\0' \"$k\" \"$v\"; done"
 	out, err := exec.Command("sh", "-c", script, "sh", configPath()).Output()
 	if err != nil {
 		return nil, fmt.Errorf("reading config: %v", err)
