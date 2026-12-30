@@ -166,20 +166,21 @@ fetch_and_install()
 
 	mkdir -p "$ADDON_DIR" "$new_bin"
 	rm -rf "$new_bin/engine"; mkdir -p "$new_bin/engine"
-	for i in nfq2 lua files blockcheck2.sh blockcheck2.d common config.default LICENSE.txt; do
+	for i in nfq2 mdig lua files blockcheck2.sh blockcheck2.d common config.default LICENSE.txt; do
 		[ -e "$src/$i" ] && cp -R "$src/$i" "$new_bin/engine/"
 	done
 	# scripts live in the addon dir; user data (config, lists) is never overwritten.
 	# replace via temp file + mv so running scripts/binaries keep their old inode (no "text file busy",
 	# and this installer is not rewritten underneath the shell that is executing it)
-	for i in zapret-reloaded.sh blockcheck-run.sh site-check.sh zapret-reloaded-installer.sh; do
-		[ -f "$src/scripts/$i" ] && install_file "$src/scripts/$i" "$ADDON_DIR/$i"
+	for f in "$src/scripts"/*.sh; do
+		[ -f "$f" ] && install_file "$f" "$ADDON_DIR/$(basename "$f")"
 	done
 	# remove legacy background site scanner if present
 	cru d ipfix 2>/dev/null
 	rm -f "$ADDON_DIR/ipfix-scan.sh" "$ADDON_DIR/ipfix.enabled"
 	[ -f "$src/zapret-reloaded-web" ] && install_file "$src/zapret-reloaded-web" "$new_bin/zapret-reloaded-web"
 	chmod +x "$new_bin/engine/nfq2/nfqws2"
+	[ -f "$new_bin/engine/mdig/mdig" ] && chmod +x "$new_bin/engine/mdig/mdig"
 	echo "$new_bin" > "$BIN_DIR_FILE"
 	load_bin_dir
 	if [ "$old_bin" != "$new_bin" ]; then

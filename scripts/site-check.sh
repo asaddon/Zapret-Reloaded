@@ -72,9 +72,10 @@ page_title() { grep -io '<title>[^<]*' "$TMP/body" 2>/dev/null | head -1 | cut -
 
 check_site()
 {
-	local dom="$1" lips cips gips ips ip cf=no ok_ips= dead_ips= r rc code tc ta sz srv chal same
+	local dom="$1" lips cips gips ips ip cf=no ok_ips= dead_ips= r rc code tc ta sz srv chal same state
 	echo "=== $dom ==="
-	echo "Zapret-Reloaded: $(/jffs/addons/zapret-reloaded/zapret-reloaded.sh status 2>/dev/null | head -1)"
+	state=$(/jffs/addons/zapret-reloaded/zapret-reloaded.sh status 2>/dev/null | head -1)
+	echo "${state:-Zapret-Reloaded: unknown}"
 
 	# 1. DNS
 	lips=$(resolve4 "$dom" | sort -u | tr '\n' ' ')

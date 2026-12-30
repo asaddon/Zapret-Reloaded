@@ -158,10 +158,11 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: |
-          file src/binaries/my/nfqws2
+          file src/binaries/my/nfqws2 src/binaries/my/mdig
           P=zapret-reloaded
-          mkdir -p pkg/$P/nfq2
+          mkdir -p pkg/$P/nfq2 pkg/$P/mdig
           cp src/binaries/my/nfqws2 pkg/$P/nfq2/
+          cp src/binaries/my/mdig pkg/$P/mdig/
           cp src/web/zapret-reloaded-web pkg/$P/
           cp -r src/lua src/files pkg/$P/
           cp -r src/scripts pkg/$P/
