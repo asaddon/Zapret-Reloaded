@@ -122,12 +122,17 @@ export default function Strategy() {
       } else {
         setTryCache((prev) => ({ ...prev, [key]: r }))
       }
-      toast(
-        r.passed === r.total
-          ? `Works on ${r.passed}/${r.total} site(s) (${r.avgMs} ms)`
-          : `Unblocked ${r.passed}/${r.total} site(s)`,
-        r.passed > 0 ? 'success' : 'warning',
-      )
+      if (r.breaksNormal) {
+        const bad = (r.sanity || []).filter((s) => !s.ok).map((s) => s.domain).join(', ')
+        toast(`Warning: breaks normal site(s)${bad ? ` (${bad})` : ''}`, 'warning')
+      } else {
+        toast(
+          r.passed === r.total
+            ? `Works on ${r.passed}/${r.total} site(s) (${r.avgMs} ms)`
+            : `Unblocked ${r.passed}/${r.total} site(s)`,
+          r.passed > 0 ? 'success' : 'warning',
+        )
+      }
     } catch (e: any) {
       toast(e.message, 'error')
     } finally {
@@ -311,7 +316,8 @@ export default function Strategy() {
           {presetRows.map((p, idx) => {
             const liveRes = tryCache[p.id] || p.scan
             const isCurrent = p.strategy === current
-            const isBest = idx === 0 && !!p.scan && p.scan.passed > 0
+            const isBest = idx === 0 && !!p.scan && p.scan.passed > 0 && !p.scan.breaksNormal
+            const failedSanity = (liveRes?.sanity || []).filter((s) => !s.ok).map((s) => s.domain)
             const flagsOpen = !!openFlags[p.id]
             const isTrying = tryingKey === p.id
             return (
@@ -322,6 +328,7 @@ export default function Strategy() {
                       <Typography sx={{ fontWeight: 600 }}>{p.name}</Typography>
                       {isBest && <Chip size="small" color="success" label="Best" />}
                       {isCurrent && <Chip size="small" color="primary" label="Active" />}
+                      {liveRes?.breaksNormal && <Chip size="small" color="error" label="Breaks normal sites" />}
                       {liveRes && !liveRes.error && (
                         <Chip
                           size="small"
@@ -360,6 +367,7 @@ export default function Strategy() {
                     <Button
                       size="small"
                       variant={isBest && !isCurrent ? 'contained' : 'outlined'}
+                      color={liveRes?.breaksNormal ? 'warning' : 'primary'}
                       disabled={isCurrent || !!applying || !!ds?.running}
                       onClick={() => apply(p.strategy)}
                     >
@@ -367,6 +375,12 @@ export default function Strategy() {
                     </Button>
                   </Stack>
                 </Stack>
+
+                {liveRes?.breaksNormal && (
+                  <Alert severity="warning" sx={{ mt: 1 }}>
+                    Breaks normal site(s): {failedSanity.join(', ') || 'nearby CDN'} — avoid this strategy.
+                  </Alert>
+                )}
 
                 {liveRes?.error && (
                   <Alert severity="error" sx={{ mt: 1 }}>
@@ -440,6 +454,11 @@ export default function Strategy() {
               {customTry && (
                 <Box sx={{ mt: 1.5 }}>
                   <ProbeChips results={customTry.results} />
+                  {customTry.breaksNormal && (
+                    <Alert severity="warning" sx={{ mt: 1 }}>
+                      Breaks normal site(s): {(customTry.sanity || []).filter((s) => !s.ok).map((s) => s.domain).join(', ') || 'nearby CDN'} — avoid this strategy.
+                    </Alert>
+                  )}
                 </Box>
               )}
             </Box>

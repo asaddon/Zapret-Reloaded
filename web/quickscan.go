@@ -29,6 +29,10 @@ const (
 	testChainIn    = "ZR_TEST_IN"
 )
 
+// Nearby CDN sites probed alongside every strategy so presets that break normal sites
+// (e.g. a decoy TTL high enough to reach Google/Cloudflare edge servers) are flagged and demoted.
+var sanityDomains = []string{"google.com", "cloudflare.com"}
+
 type strategyPreset struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -114,15 +118,17 @@ type probeResult struct {
 }
 
 type presetResult struct {
-	ID          string        `json:"id"`
-	Name        string        `json:"name"`
-	Description string        `json:"description"`
-	Strategy    string        `json:"strategy"`
-	Passed      int           `json:"passed"`
-	Total       int           `json:"total"`
-	AvgMs       int64         `json:"avgMs"`
-	Results     []probeResult `json:"results"`
-	Error       string        `json:"error,omitempty"`
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Description  string        `json:"description"`
+	Strategy     string        `json:"strategy"`
+	Passed       int           `json:"passed"`
+	Total        int           `json:"total"`
+	AvgMs        int64         `json:"avgMs"`
+	Results      []probeResult `json:"results"`
+	Sanity       []probeResult `json:"sanity,omitempty"`
+	BreaksNormal bool          `json:"breaksNormal,omitempty"`
+	Error        string        `json:"error,omitempty"`
 }
 
 type quickScanState struct {
@@ -539,8 +545,61 @@ func resolveRuntimeParams() (zapretDir, wanIf string, testQnum int, err error) {
 	return zapretDir, wanIf, qnum + 1, nil
 }
 
+func combineDomains(primary, extra []string) []string {
+	seen := make(map[string]bool, len(primary)+len(extra))
+	out := make([]string, 0, len(primary)+len(extra))
+	for _, d := range primary {
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	for _, d := range extra {
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func splitProbeResults(all []probeResult, primary, sanity []string) (targetRes, sanityRes []probeResult) {
+	byDom := make(map[string]probeResult, len(all))
+	for _, r := range all {
+		byDom[r.Domain] = r
+	}
+	targetRes = make([]probeResult, 0, len(primary))
+	for _, d := range primary {
+		if r, ok := byDom[d]; ok {
+			targetRes = append(targetRes, r)
+		}
+	}
+	sanityRes = make([]probeResult, 0, len(sanity))
+	for _, d := range sanity {
+		if r, ok := byDom[d]; ok {
+			sanityRes = append(sanityRes, r)
+		}
+	}
+	return
+}
+
+func checksBreakNormal(sanityRes []probeResult, baselineOK map[string]bool) bool {
+	for _, r := range sanityRes {
+		if baselineOK != nil && !baselineOK[r.Domain] {
+			continue
+		}
+		if !r.OK {
+			return true
+		}
+	}
+	return false
+}
+
 func sortPresetResults(res []presetResult) {
 	sort.SliceStable(res, func(i, j int) bool {
+		if res[i].BreaksNormal != res[j].BreaksNormal {
+			return !res[i].BreaksNormal
+		}
 		if res[i].Passed != res[j].Passed {
 			return res[i].Passed > res[j].Passed
 		}
@@ -599,16 +658,22 @@ func (q *quickScanMgr) run(ctx context.Context, zapretDir, wanIf string, testQnu
 		q.mu.Unlock()
 	}()
 
-	// Step 0: baseline without bypass
+	// Step 0: baseline without bypass (also check which sanity CDN sites work directly)
 	if err := setupTestFirewall(wanIf, testQnum, false); err != nil {
 		q.mu.Lock()
 		q.state.Error = err.Error()
 		q.mu.Unlock()
 		return
 	}
-	base := probeDomainsMarked(ctx, domains)
+	combined := combineDomains(domains, sanityDomains)
+	baseAll := probeDomainsMarked(ctx, combined)
 	if ctx.Err() != nil {
 		return
+	}
+	base, baseSanity := splitProbeResults(baseAll, domains, sanityDomains)
+	baseSanityOK := make(map[string]bool, len(baseSanity))
+	for _, r := range baseSanity {
+		baseSanityOK[r.Domain] = r.OK
 	}
 	q.mu.Lock()
 	q.state.Baseline = base
@@ -630,7 +695,7 @@ func (q *quickScanMgr) run(ctx context.Context, zapretDir, wanIf string, testQnu
 		q.state.CurrentName = pr.Name
 		q.mu.Unlock()
 
-		res, err := runIsolatedStrategy(ctx, zapretDir, testQnum, pr.Strategy, domains)
+		allRes, err := runIsolatedStrategy(ctx, zapretDir, testQnum, pr.Strategy, combined)
 		if ctx.Err() != nil {
 			return
 		}
@@ -640,12 +705,15 @@ func (q *quickScanMgr) run(ctx context.Context, zapretDir, wanIf string, testQnu
 			Description: pr.Description,
 			Strategy:    pr.Strategy,
 			Total:       len(domains),
-			Results:     res,
 		}
 		if err != nil {
 			item.Error = err.Error()
 			item.Results = []probeResult{}
 		} else {
+			res, sanityRes := splitProbeResults(allRes, domains, sanityDomains)
+			item.Results = res
+			item.Sanity = sanityRes
+			item.BreaksNormal = checksBreakNormal(sanityRes, baseSanityOK)
 			item.Passed, item.Total, item.AvgMs = summarizeProbes(res)
 		}
 		q.mu.Lock()
@@ -698,16 +766,20 @@ func (q *quickScanMgr) Try(ctx context.Context, strategy string, domainsRaw stri
 	if err := setupTestFirewall(wanIf, testQnum, true); err != nil {
 		return presetResult{}, err
 	}
-	res, err := runIsolatedStrategy(ctx, zapretDir, testQnum, strategy, domains)
+	combined := combineDomains(domains, sanityDomains)
+	allRes, err := runIsolatedStrategy(ctx, zapretDir, testQnum, strategy, combined)
 	if err != nil {
 		return presetResult{}, err
 	}
+	res, sanityRes := splitProbeResults(allRes, domains, sanityDomains)
 	passed, total, avgMs := summarizeProbes(res)
 	return presetResult{
-		Strategy: strategy,
-		Passed:   passed,
-		Total:    total,
-		AvgMs:    avgMs,
-		Results:  res,
+		Strategy:     strategy,
+		Passed:       passed,
+		Total:        total,
+		AvgMs:        avgMs,
+		Results:      res,
+		Sanity:       sanityRes,
+		BreaksNormal: checksBreakNormal(sanityRes, nil),
 	}, nil
 }

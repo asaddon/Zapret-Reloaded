@@ -93,6 +93,8 @@ export interface PresetResult extends Preset {
   total: number
   avgMs: number
   results: ProbeResult[]
+  sanity?: ProbeResult[]
+  breaksNormal?: boolean
   error?: string
 }
 
