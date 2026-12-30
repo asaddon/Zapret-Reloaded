@@ -1,27 +1,27 @@
-name: merlin-release
-run-name: ${{ startsWith(github.ref, 'refs/tags/merlin-v') && format('Merlin release {0}', github.ref_name) || 'Merlin build' }}
+name: release
+run-name: ${{ startsWith(github.ref, 'refs/tags/reloaded-v') && format('Zapret-Reloaded {0}', github.ref_name) || 'Zapret-Reloaded build' }}
 
-# Builds static nfqws2 for Asuswrt-Merlin routers and packages it with the
-# files the Merlin scripts need. Kept separate from upstream build.yml so
-# upstream merges stay conflict free.
+# Builds static nfqws2 and the Zapret-Reloaded web dashboard for supported ARM
+# routers and packages them with the scripts. Kept separate from upstream
+# build.yml so upstream merges stay conflict free.
 #
-#   arm   : 32-bit ARM userland (RT-AC68U/86U/88U/3100/5300, RT-AX88U/58U/56U, GT-AX11000, ...)
-#   arm64 : 64-bit ARM userland (newer models)
+#   arm   : 32-bit ARM userland
+#   arm64 : 64-bit ARM userland
 #
-# Run manually (workflow_dispatch) or push a tag like merlin-v1.0.0 to publish a release.
+# Run manually (workflow_dispatch) or push a tag like reloaded-v1.0.0 to publish a release.
 
 on:
   workflow_dispatch:
   push:
     tags:
-      - merlin-v[0-9]+*
+      - reloaded-v[0-9]+*
 
 permissions:
   contents: write
 
 jobs:
   build:
-    name: Merlin ${{ matrix.arch }}
+    name: Build ${{ matrix.arch }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -35,7 +35,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          path: zapret2
+          path: src
 
       - name: Set up build tools
         env:
@@ -120,27 +120,27 @@ jobs:
           OPTIMIZE=$OPTIMIZE \
           CFLAGS="-DZAPRET_GH_VER=${{ github.ref_name }} -DZAPRET_GH_HASH=${{ github.sha }} -static-libgcc -I$DEPS_DIR/include $CPU $CFLAGS" \
           LDFLAGS="-L$DEPS_DIR/lib $LDFLAGS" \
-          make -C zapret2 CFLAGS_PIC= LDFLAGS_PIE=-static LUA_JIT=1 LUA_CFLAGS="$LCFLAGS" LUA_LIB="$LLIB" -j$(nproc)
+          make -C src CFLAGS_PIC= LDFLAGS_PIE=-static LUA_JIT=1 LUA_CFLAGS="$LCFLAGS" LUA_LIB="$LLIB" -j$(nproc)
 
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: zapret2/merlin-web/ui/package-lock.json
+          cache-dependency-path: src/web/ui/package-lock.json
 
       - name: Build dashboard UI
-        working-directory: zapret2/merlin-web/ui
+        working-directory: src/web/ui
         run: npm ci --no-audit --no-fund && npm run build
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version: stable
-          cache-dependency-path: zapret2/merlin-web/go.mod
+          cache-dependency-path: src/web/go.mod
 
       - name: Build dashboard binary
-        working-directory: zapret2/merlin-web
+        working-directory: src/web
         env:
           ARCH: ${{ matrix.arch }}
           CGO_ENABLED: 0
@@ -151,42 +151,42 @@ jobs:
             arm64) export GOARCH=arm64 ;;
           esac
           go vet ./...
-          go build -trimpath -ldflags "-s -w -X main.version=${{ github.ref_name }}" -o zapret2-web .
-          file zapret2-web
+          go build -trimpath -ldflags "-s -w -X main.version=${{ github.ref_name }}" -o zapret-reloaded-web .
+          file zapret-reloaded-web
 
       - name: Package
         env:
           ARCH: ${{ matrix.arch }}
         run: |
-          file zapret2/binaries/my/nfqws2
-          P=zapret2-merlin
+          file src/binaries/my/nfqws2
+          P=zapret-reloaded
           mkdir -p pkg/$P/nfq2
-          cp zapret2/binaries/my/nfqws2 pkg/$P/nfq2/
-          cp zapret2/merlin-web/zapret2-web pkg/$P/
-          cp -r zapret2/lua zapret2/files pkg/$P/
-          cp -r zapret2/init.d/merlin pkg/$P/
-          cp -r zapret2/blockcheck2.sh zapret2/blockcheck2.d zapret2/common zapret2/config.default pkg/$P/
-          cp zapret2/docs/LICENSE.txt pkg/$P/
-          tar -C pkg -czf zapret2-merlin-$ARCH.tar.gz $P
-          sha256sum zapret2-merlin-$ARCH.tar.gz > zapret2-merlin-$ARCH.tar.gz.sha256
+          cp src/binaries/my/nfqws2 pkg/$P/nfq2/
+          cp src/web/zapret-reloaded-web pkg/$P/
+          cp -r src/lua src/files pkg/$P/
+          cp -r src/scripts pkg/$P/
+          cp -r src/blockcheck2.sh src/blockcheck2.d src/common src/config.default pkg/$P/
+          cp src/docs/LICENSE.txt pkg/$P/
+          tar -C pkg -czf zapret-reloaded-$ARCH.tar.gz $P
+          sha256sum zapret-reloaded-$ARCH.tar.gz > zapret-reloaded-$ARCH.tar.gz.sha256
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: zapret2-merlin-${{ matrix.arch }}
-          path: zapret2-merlin-*.tar.gz*
+          name: zapret-reloaded-${{ matrix.arch }}
+          path: zapret-reloaded-*.tar.gz*
           if-no-files-found: error
 
   release:
     name: Publish release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/merlin-v')
+    if: startsWith(github.ref, 'refs/tags/reloaded-v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: zapret2-merlin-*
+          pattern: zapret-reloaded-*
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: zapret2-merlin-*.tar.gz*
+          files: zapret-reloaded-*.tar.gz*

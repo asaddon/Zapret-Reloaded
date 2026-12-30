@@ -19,17 +19,17 @@ import (
 // everything here drives the existing shell scripts so the CLI and the dashboard stay in sync
 
 func p(name string) string    { return filepath.Join(addonDir, name) }
-func ctlPath() string         { return p("zapret2-merlin.sh") }
+func ctlPath() string         { return p("zapret-reloaded.sh") }
 func configPath() string      { return p("config") }
-func bcPidFile() string       { return "/tmp/zapret2-blockcheck.pid" }
-func bcLog() string           { return "/tmp/blockcheck2-run.log" }
-func bcSummary() string       { return p("blockcheck2-summary.txt") }
-func bcStatus() string        { return p("blockcheck2-status.txt") }
+func bcPidFile() string       { return "/tmp/zapret-reloaded-blockcheck.pid" }
+func bcLog() string           { return "/tmp/zapret-reloaded-blockcheck.log" }
+func bcSummary() string       { return p("blockcheck-summary.txt") }
+func bcStatus() string        { return p("blockcheck-status.txt") }
 func scanDomainsFile() string { return p("scan-domains") }
-func updateLogFile() string   { return "/tmp/zapret2-update.log" }
-func updatePidFile() string   { return "/tmp/zapret2-update.pid" }
-func nfqwsPidFile(c map[string]string) string {
-	return "/tmp/nfqws2-merlin.pid"
+func updateLogFile() string   { return "/tmp/zapret-reloaded-update.log" }
+func updatePidFile() string   { return "/tmp/zapret-reloaded-update.pid" }
+func daemonPidFile() string {
+	return "/tmp/zapret-reloaded.pid"
 }
 
 const defaultDomains = "pornhub.com xvideos.com xnxx.com"
@@ -71,7 +71,7 @@ func detached(logPath string, env []string, name string, args ...string) (int, e
 
 // ---------------- config (a sourced shell file) ----------------
 
-var configKeys = []string{"ZAPRET_DIR", "QNUM", "DESYNC_MARK", "WAN_IF", "PORTS_TCP", "PKT_OUT", "PKT_IN", "HOSTLIST_EXCLUDE", "SCOPE_IP", "NFQWS2_STRATEGY"}
+var configKeys = []string{"ZAPRET_DIR", "QNUM", "DESYNC_MARK", "WAN_IF", "PORTS_TCP", "PKT_OUT", "PKT_IN", "HOSTLIST_EXCLUDE", "SCOPE_IP", "STRATEGY"}
 
 // readConfig sources the config with sh so values match what the control script sees
 func readConfig() (map[string]string, error) {
@@ -79,7 +79,7 @@ func readConfig() (map[string]string, error) {
 		// let the control script create the default config
 		_, _ = run(10*time.Second, "sh", ctlPath(), "status")
 	}
-	script := ". \"$1\" >/dev/null 2>&1; ADDON_DIR=" + shQuote(addonDir) + "; for k in " + strings.Join(configKeys, " ") + "; do eval \"v=\\$$k\"; printf '%s=%s\\0' \"$k\" \"$v\"; done"
+	script := ". \"$1\" >/dev/null 2>&1; ADDON_DIR=" + shQuote(addonDir) + "; [ -z \"$STRATEGY\" ] && [ -n \"$NFQWS2_STRATEGY\" ] && STRATEGY=\"$NFQWS2_STRATEGY\"; for k in " + strings.Join(configKeys, " ") + "; do eval \"v=\\$$k\"; printf '%s=%s\\0' \"$k\" \"$v\"; done"
 	out, err := exec.Command("sh", "-c", script, "sh", configPath()).Output()
 	if err != nil {
 		return nil, fmt.Errorf("reading config: %v", err)
@@ -102,6 +102,16 @@ func setConfig(vals map[string]string) error {
 		return err
 	}
 	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if _, hasStrat := vals["STRATEGY"]; hasStrat {
+		filtered := make([]string, 0, len(lines))
+		for _, l := range lines {
+			if strings.HasPrefix(l, "NFQWS2_STRATEGY=") {
+				continue
+			}
+			filtered = append(filtered, l)
+		}
+		lines = filtered
+	}
 	done := map[string]bool{}
 	for i, l := range lines {
 		for k, v := range vals {
@@ -169,7 +179,7 @@ func validateSettings(v map[string]string) error {
 			ok = reIface.MatchString(val)
 		case "SCOPE_IP":
 			ok = val == "" || reIP.MatchString(val)
-		case "NFQWS2_STRATEGY":
+		case "STRATEGY":
 			ok = strings.TrimSpace(val) != "" && !strings.ContainsAny(val, "\n\r") && len(val) < 4000
 		default:
 			return fmt.Errorf("setting %s cannot be changed here", k)
@@ -221,11 +231,11 @@ func getStatus() (status, error) {
 	if err != nil {
 		return status{}, err
 	}
-	s := status{WebVersion: version, Config: c, Queue: c["QNUM"], Strategy: c["NFQWS2_STRATEGY"], Scope: c["SCOPE_IP"]}
+	s := status{WebVersion: version, Config: c, Queue: c["QNUM"], Strategy: c["STRATEGY"], Scope: c["SCOPE_IP"]}
 	if b, err := os.ReadFile(p("version")); err == nil {
 		s.Version = strings.TrimSpace(string(b))
 	}
-	s.Pid, s.Running = runningPid(nfqwsPidFile(c))
+	s.Pid, s.Running = runningPid(daemonPidFile())
 	if s.Running {
 		s.UptimeSec = procUptime(s.Pid)
 		s.RSSKB = procRSS(s.Pid)
@@ -250,7 +260,7 @@ func getStatus() (status, error) {
 
 func ruleCounters() []ruleCounter {
 	var res []ruleCounter
-	for _, ch := range []string{"ZAPRET2_OUT", "ZAPRET2_IN"} {
+	for _, ch := range []string{"ZAPRET_RELOADED_OUT", "ZAPRET_RELOADED_IN"} {
 		out, err := exec.Command("iptables", "-t", "mangle", "-L", ch, "-n", "-v", "-x").Output()
 		if err != nil {
 			continue
@@ -407,7 +417,7 @@ func cancelScan() error {
 	if !ok {
 		return fmt.Errorf("no scan running")
 	}
-	// the runner traps TERM, kills blockcheck and restores zapret2
+	// the runner traps TERM, kills blockcheck and restores Zapret-Reloaded
 	_ = exec.Command("pkill", "-TERM", "-f", "blockcheck2.sh").Run()
 	return syscall.Kill(pid, syscall.SIGTERM)
 }
@@ -516,7 +526,7 @@ func testSites(domains []string) []siteResult {
 }
 
 func applyStrategy(strategy string) ([]siteResult, error) {
-	if err := validateSettings(map[string]string{"NFQWS2_STRATEGY": strategy}); err != nil {
+	if err := validateSettings(map[string]string{"STRATEGY": strategy}); err != nil {
 		return nil, err
 	}
 	configMu.Lock()
@@ -524,7 +534,7 @@ func applyStrategy(strategy string) ([]siteResult, error) {
 		configMu.Unlock()
 		return nil, err
 	}
-	if err := setConfig(map[string]string{"NFQWS2_STRATEGY": strategy}); err != nil {
+	if err := setConfig(map[string]string{"STRATEGY": strategy}); err != nil {
 		_ = restoreConfig()
 		configMu.Unlock()
 		return nil, err
@@ -560,7 +570,7 @@ func latestRelease() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot reach GitHub")
 	}
-	m := regexp.MustCompile(`"tag_name":\s*"(merlin-v[^"]+)"`).FindStringSubmatch(out)
+	m := regexp.MustCompile(`"tag_name":\s*"(reloaded-v[^"]+)"`).FindStringSubmatch(out)
 	if m == nil {
 		return "", fmt.Errorf("no release found")
 	}
@@ -571,7 +581,7 @@ func startUpdate() error {
 	if _, ok := runningPid(updatePidFile()); ok {
 		return fmt.Errorf("an update is already running")
 	}
-	pid, err := detached(updateLogFile(), nil, "sh", p("zapret2-installer.sh"), "update")
+	pid, err := detached(updateLogFile(), nil, "sh", p("zapret-reloaded-installer.sh"), "update")
 	if err != nil {
 		return err
 	}

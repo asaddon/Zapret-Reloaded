@@ -1,7 +1,7 @@
 #!/bin/sh
 # ipfix-scan.sh - REPORT ONLY.
 # Finds domains whose TCP connections are silently dropped (IP-level blocking), as opposed
-# to DPI blocking (which zapret fixes). Changes nothing.
+# to DPI blocking (which Zapret-Reloaded fixes). Changes nothing.
 #
 # 1. conntrack: flows stuck in SYN_SENT [UNREPLIED] to :80/:443 for >= MIN_AGE seconds
 # 2. map the stuck IP to domain(s) via the AdGuard Home query log of the client that connected
@@ -10,7 +10,7 @@
 # Usage: ipfix-scan.sh            scan once
 #        ipfix-scan.sh domain.com check a single domain (skip steps 1-2)
 #
-# Runs on busybox ash (Asuswrt-Merlin). Needs curl, nslookup, awk.
+# Runs on busybox ash. Needs curl, nslookup, awk.
 
 MIN_AGE=${MIN_AGE:-8}          # seconds a SYN must be unanswered
 MIN_FLOWS=${MIN_FLOWS:-2}      # unanswered flows to the same IP before we care
@@ -18,9 +18,9 @@ QLOG=${QLOG:-/opt/etc/AdGuardHome/data/querylog.json}
 QLOG_LINES=${QLOG_LINES:-6000}
 MAX_CANDIDATES=${MAX_CANDIDATES:-400}
 CONNECT_TIMEOUT=${CONNECT_TIMEOUT:-4}
-LOGFILE=${LOGFILE:-/tmp/ipfix-scan.log}
+LOGFILE=${LOGFILE:-/tmp/zapret-reloaded-ipfix.log}
 # one IP (or prefix ending in a dot, e.g. 47.236.) per line; '#' comments allowed
-IGNORE=${IGNORE:-/jffs/addons/zapret2/ipfix-ignore.txt}
+IGNORE=${IGNORE:-/jffs/addons/zapret-reloaded/ipfix-ignore.txt}
 CONTROL_IP=${CONTROL_IP:-1.1.1.1}
 TMP=/tmp/ipfix.$$
 mkdir -p $TMP
@@ -122,7 +122,7 @@ build_map()
 
 # --- explicit site checker -------------------------------------------------------
 # Diagnoses why one site does not open: DNS, IP block (Cloudflare or not), TLS/DPI, or site-side.
-# Note: the router's own test traffic goes through the active zapret2 rules, so "works" here
+# Note: the router's own test traffic goes through the active Zapret-Reloaded rules, so "works" here
 # means "works with the bypass on".
 CF_CANDIDATES="104.18.2.1 104.21.0.1 172.67.70.1 104.17.2.1 104.19.2.1 104.20.2.1 104.22.2.1 104.23.2.1 104.26.2.1 172.64.2.1 172.65.2.1 172.66.2.1 172.67.2.1 188.114.96.1 188.114.97.1 162.159.140.1"
 
@@ -147,7 +147,7 @@ check_site()
 {
 	local dom="$1" lips cips gips ips ip cf=no ok_ips= dead_ips= r rc code tc ta sz srv chal state
 	echo "=== $dom ==="
-	echo "zapret2: $(/jffs/addons/zapret2/zapret2-merlin.sh status 2>/dev/null | head -1)"
+	echo "Zapret-Reloaded: $(/jffs/addons/zapret-reloaded/zapret-reloaded.sh status 2>/dev/null | head -1)"
 
 	# 1. DNS
 	lips=$(resolve4 "$dom" | sort -u | tr '\n' ' ')
@@ -189,8 +189,8 @@ check_site()
 			0:403|0:429|0:503)
 				if [ "$chal" = yes ]; then echo "-> Reachable, but Cloudflare is showing a challenge/block page (site-side bot protection, not your ISP)."
 				else echo "-> Reachable, but the site answered $code (site-side block, rate limit or geo-restriction), not a network block."; fi ;;
-			35:*|56:*) echo "-> TCP connects but the TLS handshake is reset: DPI/SNI blocking. This is what zapret targets; the current strategy is not getting through for this site." ;;
-			28:*) if [ "$ta" = "0.000000" ]; then echo "-> TCP connects but the TLS handshake stalls: DPI dropping the ClientHello (zapret territory)."
+			35:*|56:*) echo "-> TCP connects but the TLS handshake is reset: DPI/SNI blocking. This is what Zapret-Reloaded targets; the current strategy is not getting through for this site." ;;
+			28:*) if [ "$ta" = "0.000000" ]; then echo "-> TCP connects but the TLS handshake stalls: DPI dropping the ClientHello (Zapret-Reloaded territory)."
 				else echo "-> Connects and handshakes but the response stalls/times out: server slow, or throttling after the handshake."; fi ;;
 			*) echo "-> Unclear: rc=$rc http=$code. Re-run, or check with 'curl -v' manually." ;;
 		esac
@@ -198,7 +198,7 @@ check_site()
 
 	# 4. nothing reachable -> IP-level block, try alternate Cloudflare IPs
 	if [ -z "$ok_ips" ]; then
-		echo "-> IP-BLOCK: no address of $dom accepts TCP connections. zapret cannot fix this (it only changes packets after a connection opens)."
+		echo "-> IP-BLOCK: no address of $dom accepts TCP connections. Zapret-Reloaded cannot fix this (it only changes packets after a connection opens)."
 		if [ "$cf" = yes ]; then
 			echo "   $dom is on Cloudflare, which serves any site from any of its IPs. Looking for unblocked ones (this takes up to a minute)..."
 			good=; n=0
@@ -231,8 +231,8 @@ check_site()
 
 # --- subcommands ------------------------------------------------------------------
 case "$1" in
-	on)       touch /jffs/addons/zapret2/ipfix.enabled; cru a ipfix "*/10 * * * * $0" 2>/dev/null; echo "background scan ON (every 10 min, log: $LOGFILE)"; exit 0 ;;
-	off)      rm -f /jffs/addons/zapret2/ipfix.enabled; cru d ipfix 2>/dev/null; echo "background scan OFF"; exit 0 ;;
+	on)       touch /jffs/addons/zapret-reloaded/ipfix.enabled; cru a ipfix "*/10 * * * * $0" 2>/dev/null; echo "background scan ON (every 10 min, log: $LOGFILE)"; exit 0 ;;
+	off)      rm -f /jffs/addons/zapret-reloaded/ipfix.enabled; cru d ipfix 2>/dev/null; echo "background scan OFF"; exit 0 ;;
 	status)   if cru l 2>/dev/null | grep -q ipfix; then echo "background scan: ON"; else echo "background scan: OFF"; fi
 	          [ -f "$LOGFILE" ] && echo "log: $LOGFILE ($(wc -l < "$LOGFILE") lines)"; exit 0 ;;
 	cron-on)  cru a ipfix "*/10 * * * * $0" 2>/dev/null; exit 0 ;;

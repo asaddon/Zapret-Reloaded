@@ -94,7 +94,7 @@ func listenHost(wc webConf) string {
 
 // ---- sessions ----
 
-const sessionCookie = "z2sid"
+const sessionCookie = "zrsid"
 const sessionTTL = 7 * 24 * time.Hour
 
 type sessionStore struct {

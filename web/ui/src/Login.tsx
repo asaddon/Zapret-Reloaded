@@ -31,7 +31,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
               <ShieldIcon color="primary" fontSize="large" />
               <Box>
-                <Typography variant="h5" sx={{ fontWeight: 700 }}>zapret2</Typography>
+                <Typography variant="h5" sx={{ fontWeight: 700 }}>Zapret-Reloaded</Typography>
                 <Typography variant="body2" color="text.secondary">Sign in to the dashboard</Typography>
               </Box>
             </Stack>

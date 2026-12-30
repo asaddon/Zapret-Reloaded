@@ -44,10 +44,10 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
     const onHash = () => setTab(currentTab())
     const onLogout = () => qc.setQueryData(['me'], null)
     window.addEventListener('hashchange', onHash)
-    window.addEventListener('z2-logout', onLogout)
+    window.addEventListener('zr-logout', onLogout)
     return () => {
       window.removeEventListener('hashchange', onHash)
-      window.removeEventListener('z2-logout', onLogout)
+      window.removeEventListener('zr-logout', onLogout)
     }
   }, [qc])
 
@@ -72,10 +72,7 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
         <Toolbar sx={{ gap: 1 }}>
           <ShieldIcon color="primary" />
           <Typography variant="h6" sx={{ fontWeight: 700 }}>
-            zapret2
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>
-            for Asuswrt-Merlin
+            Zapret-Reloaded
           </Typography>
           <Box sx={{ flex: 1 }} />
           <Tooltip title={mode === 'dark' ? 'Light mode' : 'Dark mode'}>

@@ -43,7 +43,7 @@ export default function Strategy() {
   const cancelScan = async () => {
     try {
       await api('/scan', 'DELETE')
-      toast('Scan cancelled, zapret2 is being restored', 'info')
+      toast('Scan cancelled, Zapret-Reloaded is being restored', 'info')
     } catch (e: any) {
       toast(e.message, 'error')
     }
@@ -81,13 +81,13 @@ export default function Strategy() {
 
   return (
     <Stack spacing={3}>
-      <Section title="Current strategy" subtitle="nfqws2 options used for every connection">
+      <Section title="Current strategy" subtitle="Desync options used for every connection">
         <Mono>{current || '…'}</Mono>
       </Section>
 
       <Section
         title="Find the best strategy"
-        subtitle="Runs blockcheck2 against sites your ISP blocks and ranks what works. The bypass is OFF while it runs (about 15–20 min per site)."
+        subtitle="Scans sites your ISP blocks and ranks what works. The bypass is OFF while it runs (about 15–20 min per site)."
       >
         {s?.running ? (
           <Stack spacing={2}>
@@ -99,7 +99,7 @@ export default function Strategy() {
                 </Button>
               }
             >
-              Scanning {s.domains}. You can close this page; it keeps running and restores zapret2 when done.
+              Scanning {s.domains}. You can close this page; it keeps running and restores Zapret-Reloaded when done.
             </Alert>
             <LinearProgress />
             <LogBox lines={s.logTail || []} height={260} />
@@ -130,7 +130,7 @@ export default function Strategy() {
           title="Scan results"
           subtitle={
             s?.candidates?.length
-              ? 'Ranked by how many sites and TLS versions each strategy unblocked. Applying one restarts zapret2 and tests your sites.'
+              ? 'Ranked by how many sites and TLS versions each strategy unblocked. Applying one restarts Zapret-Reloaded and tests your sites.'
               : 'Run a scan to see strategies that work on your connection.'
           }
         >
@@ -164,7 +164,7 @@ export default function Strategy() {
         </Section>
       )}
 
-      <Section title="Custom strategy" subtitle="Paste nfqws2 options yourself (advanced)">
+      <Section title="Custom strategy" subtitle="Paste desync options yourself (advanced)">
         <Stack spacing={2}>
           <TextField
             multiline
@@ -188,7 +188,7 @@ export default function Strategy() {
           <Typography>
             The DPI bypass is turned off for the whole network while the scan runs, roughly{' '}
             {Math.max(1, domains.trim().split(/\s+/).length) * 15}–{Math.max(1, domains.trim().split(/\s+/).length) * 20} minutes.
-            zapret2 is restored automatically when it finishes or is cancelled.
+            Zapret-Reloaded is restored automatically when it finishes or is cancelled.
           </Typography>
         </DialogContent>
         <DialogActions>

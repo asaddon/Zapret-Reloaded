@@ -52,7 +52,7 @@ export default function System() {
 
   return (
     <Stack spacing={3}>
-      <Section title="Updates" subtitle="New releases follow the upstream zapret2 engine">
+      <Section title="Updates" subtitle="Check for and install new Zapret-Reloaded releases">
         {upd.isLoading && <LinearProgress />}
         {u && (
           <Stack spacing={2}>
@@ -91,7 +91,7 @@ export default function System() {
             <a href="https://github.com/asaddon/Zapret-Reloaded" target="_blank" rel="noreferrer">
               asaddon/Zapret-Reloaded
             </a>{' '}
-            · engine by bol-van/zapret2
+            · upstream engine by bol-van (MIT)
           </Typography>
         </Stack>
       </Section>

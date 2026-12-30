@@ -1,24 +1,23 @@
 #!/bin/sh
-# zapret2 for Asuswrt-Merlin (Entware) - control script
+# Zapret-Reloaded - control script
 #
-# Usage: zapret2-merlin.sh {start|stop|restart|status|fwrules}
+# Usage: zapret-reloaded.sh {start|stop|restart|status|boot|fwrules}
 #
 # - idempotent: safe to run repeatedly (firewall-start hook calls "fwrules")
-# - uses its own iptables chain, queue number and fwmark so it can coexist
-#   with a running zapret1 (queue 200 / mark 0x40000000) during migration
-# - config: /jffs/addons/zapret2/config (created with defaults on first run)
+# - uses its own iptables chain, queue number and fwmark
+# - config: /jffs/addons/zapret-reloaded/config (created with defaults on first run)
 
-ADDON_DIR=/jffs/addons/zapret2
+ADDON_DIR=/jffs/addons/zapret-reloaded
 # env overrides allow a second, isolated instance (used for strategy testing)
-CONFIG="${ZAPRET2_CONFIG:-$ADDON_DIR/config}"
-PIDFILE="${ZAPRET2_PID:-/tmp/nfqws2-merlin.pid}"
-CHAIN="${ZAPRET2_CHAIN:-ZAPRET2}"
+CONFIG="${ZR_CONFIG:-$ADDON_DIR/config}"
+PIDFILE="${ZR_PID:-/tmp/zapret-reloaded.pid}"
+CHAIN="${ZR_CHAIN:-ZAPRET_RELOADED}"
 
 write_default_config()
 {
 	mkdir -p "$ADDON_DIR"
 	cat >"$CONFIG" <<'EOF'
-# zapret2 on Merlin - settings
+# Zapret-Reloaded settings
 ZAPRET_DIR=$ADDON_DIR/engine
 QNUM=300
 DESYNC_MARK=0x60000000
@@ -31,12 +30,12 @@ PKT_IN=8
 # hostnames that must never be touched (one per line), optional
 HOSTLIST_EXCLUDE="$ADDON_DIR/hosts-exclude.txt"
 # test mode: set to an IP (router WAN IP for router-local traffic, or a LAN client IP) to desync ONLY traffic from/to it.
-# rules are then inserted BEFORE other bypass rules (e.g. zapret1) so they take effect.
+# rules are then inserted BEFORE other bypass rules so they take effect.
 # empty = whole network, rules appended
 SCOPE_IP=
-# nfqws2 desync options. default = fake packets with TTL 5 for TLS and HTTP (tuned on FlashFiber, PK).
-# Other ISPs: use the installer menu > 'Find best strategy' to scan for one that works for you.
-NFQWS2_STRATEGY='--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5 --payload=http_req --lua-desync=fake:blob=fake_default_http:ip_ttl=5'
+# DPI desync options. default = fake packets with TTL 5 for TLS and HTTP.
+# Use the installer menu > 'Find best strategy' or the web dashboard to scan for your connection.
+STRATEGY='--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5 --payload=http_req --lua-desync=fake:blob=fake_default_http:ip_ttl=5'
 EOF
 }
 
@@ -44,15 +43,15 @@ load_config()
 {
 	[ -f "$CONFIG" ] || write_default_config
 	. "$CONFIG"
+	[ -z "$STRATEGY" ] && [ -n "$NFQWS2_STRATEGY" ] && STRATEGY="$NFQWS2_STRATEGY"
 	NFQWS2="$ZAPRET_DIR/nfq2/nfqws2"
-	[ -x "$NFQWS2" ] || NFQWS2="$ZAPRET_DIR/binaries/linux-arm/nfqws2"
 	if [ -z "$WAN_IF" ]; then
 		WAN_IF=$(nvram get wan0_pppoe_ifname 2>/dev/null)
 		[ -n "$WAN_IF" ] || WAN_IF=$(nvram get wan0_ifname 2>/dev/null)
 	fi
 }
 
-log() { logger -t zapret2 "$*"; echo "$*"; }
+log() { logger -t zapret-reloaded "$*"; echo "$*"; }
 
 ipt() { iptables -t mangle "$@"; }
 
@@ -104,17 +103,17 @@ daemon_start()
 {
 	is_running && return 0
 	rm -f "$PIDFILE"
-	[ -x "$NFQWS2" ] || { log "nfqws2 not found under $ZAPRET_DIR"; return 1; }
+	[ -x "$NFQWS2" ] || { log "engine binary not found under $ZAPRET_DIR"; return 1; }
 	local excl=
 	[ -s "$HOSTLIST_EXCLUDE" ] && excl="--hostlist-exclude=$HOSTLIST_EXCLUDE"
-	# NFQWS2_STRATEGY is intentionally word-split (globbing off so * ? [ stay literal)
+	# STRATEGY is intentionally word-split (globbing off so * ? [ stay literal)
 	set -f
 	# shellcheck disable=SC2086
 	"$NFQWS2" --daemon --pidfile="$PIDFILE" --uid=1:1 --chdir=/tmp \
 		--qnum="$QNUM" --fwmark="$DESYNC_MARK" \
 		--lua-init=@"$ZAPRET_DIR/lua/zapret-lib.lua" \
 		--lua-init=@"$ZAPRET_DIR/lua/zapret-antidpi.lua" \
-		$excl $NFQWS2_STRATEGY
+		$excl $STRATEGY
 	local rc=$?
 	set +f
 	return $rc
@@ -171,10 +170,10 @@ case "$1" in
 		;;
 	status)
 		load_config; init_chains
-		if is_running; then echo "nfqws2: running (pid $(cat "$PIDFILE"))"; else echo "nfqws2: stopped"; fi
+		if is_running; then echo "Zapret-Reloaded: running (pid $(cat "$PIDFILE"))"; else echo "Zapret-Reloaded: stopped"; fi
 		[ -f "$DISABLED" ] && echo "autostart: DISABLED (run '$0 start' to re-enable)" || echo "autostart: enabled"
 		echo "firewall rules: $({ ipt -S $CHAIN_OUT; ipt -S $CHAIN_IN; } 2>/dev/null | grep -c NFQUEUE) queue rule(s), queue $QNUM, wan $WAN_IF"
-		echo "strategy: $NFQWS2_STRATEGY"
+		echo "strategy: $STRATEGY"
 		cru l 2>/dev/null | grep -q ipfix && echo "site scanner: scheduled" || echo "site scanner: off (ipfix-scan.sh check <domain> to test a site)"
 		;;
 	*)

@@ -11,7 +11,7 @@ const qc = new QueryClient({
 
 function Root() {
   const [mode, setMode] = useState<'light' | 'dark'>(
-    (localStorage.getItem('z2-theme') as 'light' | 'dark') || 'dark',
+    (localStorage.getItem('zr-theme') as 'light' | 'dark') || 'dark',
   )
   const theme = useMemo(
     () =>
@@ -34,7 +34,7 @@ function Root() {
   )
   const toggle = () => {
     const m = mode === 'dark' ? 'light' : 'dark'
-    localStorage.setItem('z2-theme', m)
+    localStorage.setItem('zr-theme', m)
     setMode(m)
   }
   return (

@@ -1,13 +1,13 @@
-// zapret2-web: standalone web dashboard for zapret2 on Asuswrt-Merlin.
+// zapret-reloaded-web: standalone web dashboard for Zapret-Reloaded.
 //
 // Usage:
 //
-//	zapret2-web serve              run in the foreground
-//	zapret2-web start | stop       run as a background daemon (start also schedules a cron watchdog)
-//	zapret2-web status
-//	zapret2-web passwd USER        set login; password read from stdin
-//	zapret2-web passwd --random USER   generate and print a password
-//	zapret2-web port N             change the listen port
+//	zapret-reloaded-web serve              run in the foreground
+//	zapret-reloaded-web start | stop       run as a background daemon (start also schedules a cron watchdog)
+//	zapret-reloaded-web status
+//	zapret-reloaded-web passwd USER        set login; password read from stdin
+//	zapret-reloaded-web passwd --random USER   generate and print a password
+//	zapret-reloaded-web port N             change the listen port
 package main
 
 import (
@@ -29,15 +29,15 @@ import (
 var version = "dev"
 
 const (
-	pidFile = "/tmp/zapret2-web.pid"
-	logFile = "/tmp/zapret2-web.log"
+	pidFile = "/tmp/zapret-reloaded-web.pid"
+	logFile = "/tmp/zapret-reloaded-web.log"
 )
 
-var addonDir = "/jffs/addons/zapret2"
+var addonDir = "/jffs/addons/zapret-reloaded"
 
 func main() {
-	fs := flag.NewFlagSet("zapret2-web", flag.ExitOnError)
-	fs.StringVar(&addonDir, "dir", envOr("ZAPRET2_DIR", addonDir), "addon directory")
+	fs := flag.NewFlagSet("zapret-reloaded-web", flag.ExitOnError)
+	fs.StringVar(&addonDir, "dir", envOr("ZR_DIR", addonDir), "addon directory")
 	args := os.Args[1:]
 	// allow flags before the subcommand
 	_ = fs.Parse(args)
@@ -65,9 +65,9 @@ func main() {
 	case "status":
 		if pid, ok := runningPid(pidFile); ok {
 			wc, _ := loadWebConf()
-			fmt.Printf("zapret2-web: running (pid %d) on http://%s:%d\n", pid, listenHost(wc), wc.Port)
+			fmt.Printf("zapret-reloaded-web: running (pid %d) on http://%s:%d\n", pid, listenHost(wc), wc.Port)
 		} else {
-			fmt.Println("zapret2-web: stopped")
+			fmt.Println("zapret-reloaded-web: stopped")
 		}
 	case "passwd":
 		exitOn(cmdPasswd(args[1:]))
@@ -82,7 +82,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: zapret2-web {serve|start|stop|restart|status|passwd [--random] USER|port N|version}")
+	fmt.Fprintln(os.Stderr, "usage: zapret-reloaded-web {serve|start|stop|restart|status|passwd [--random] USER|port N|version}")
 }
 
 func exitOn(err error) {
@@ -147,19 +147,19 @@ func daemonStart() error {
 	}
 	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0644)
 	// watchdog: restart if it ever dies (start is idempotent)
-	_ = exec.Command("cru", "a", "zapret2web", "*/5 * * * * "+selfPath()+" start >/dev/null 2>&1").Run()
+	_ = exec.Command("cru", "a", "zreloadedweb", "*/5 * * * * "+selfPath()+" start >/dev/null 2>&1").Run()
 	time.Sleep(700 * time.Millisecond)
 	if _, ok := runningPid(pidFile); !ok {
 		b, _ := os.ReadFile(logFile)
 		return fmt.Errorf("failed to start: %s", strings.TrimSpace(string(b)))
 	}
 	wc, _ := loadWebConf()
-	fmt.Printf("zapret2-web started on http://%s:%d\n", listenHost(wc), wc.Port)
+	fmt.Printf("zapret-reloaded-web started on http://%s:%d\n", listenHost(wc), wc.Port)
 	return nil
 }
 
 func daemonStop() error {
-	_ = exec.Command("cru", "d", "zapret2web").Run()
+	_ = exec.Command("cru", "d", "zreloadedweb").Run()
 	pid, ok := runningPid(pidFile)
 	if ok {
 		_ = syscall.Kill(pid, syscall.SIGTERM)
@@ -171,7 +171,7 @@ func daemonStop() error {
 		}
 	}
 	os.Remove(pidFile)
-	fmt.Println("zapret2-web stopped")
+	fmt.Println("zapret-reloaded-web stopped")
 	return nil
 }
 
@@ -229,6 +229,6 @@ func cmdPort(args []string) error {
 	if err := saveWebConf(wc); err != nil {
 		return err
 	}
-	fmt.Println("port saved, restart zapret2-web to apply")
+	fmt.Println("port saved, restart zapret-reloaded-web to apply")
 	return nil
 }

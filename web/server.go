@@ -32,7 +32,7 @@ func serve() error {
 	os.Setenv("PATH", "/sbin:/bin:/usr/sbin:/usr/bin:/opt/sbin:/opt/bin:"+os.Getenv("PATH"))
 	wc, err := loadWebConf()
 	if err != nil {
-		return fmt.Errorf("no login configured (%s): run 'zapret2-web passwd admin'", webConfPath())
+		return fmt.Errorf("no login configured (%s): run 'zapret-reloaded-web passwd admin'", webConfPath())
 	}
 	s := &server{sess: newSessionStore()}
 	mux := http.NewServeMux()
@@ -102,7 +102,7 @@ func serve() error {
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	}()
-	log.Printf("zapret2-web %s listening on http://%s", version, addr)
+	log.Printf("zapret-reloaded-web %s listening on http://%s", version, addr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return err
 	}
@@ -167,7 +167,7 @@ func securityHeaders(h http.Handler) http.Handler {
 	})
 }
 
-// auth requires a session; state-changing requests also need the X-Z2 header,
+// auth requires a session; state-changing requests also need the X-ZR header,
 // which cross-site pages cannot send (CSRF protection on top of SameSite=Strict)
 func (s *server) auth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -176,8 +176,8 @@ func (s *server) auth(h http.HandlerFunc) http.HandlerFunc {
 			writeErr(w, http.StatusUnauthorized, "login required")
 			return
 		}
-		if r.Method != http.MethodGet && r.Header.Get("X-Z2") != "1" {
-			writeErr(w, http.StatusForbidden, "missing X-Z2 header")
+		if r.Method != http.MethodGet && r.Header.Get("X-ZR") != "1" {
+			writeErr(w, http.StatusForbidden, "missing X-ZR header")
 			return
 		}
 		h(w, r)
@@ -208,8 +208,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusTooManyRequests, "too many attempts, wait 30 seconds")
 		return
 	}
-	if r.Header.Get("X-Z2") != "1" {
-		writeErr(w, http.StatusForbidden, "missing X-Z2 header")
+	if r.Header.Get("X-ZR") != "1" {
+		writeErr(w, http.StatusForbidden, "missing X-ZR header")
 		return
 	}
 	var req struct{ User, Password string }
@@ -280,7 +280,7 @@ func (s *server) service(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": err == nil, "output": out})
 }
 
-var editableKeys = []string{"PORTS_TCP", "PKT_OUT", "PKT_IN", "WAN_IF", "SCOPE_IP", "NFQWS2_STRATEGY"}
+var editableKeys = []string{"PORTS_TCP", "PKT_OUT", "PKT_IN", "WAN_IF", "SCOPE_IP", "STRATEGY"}
 
 func (s *server) getSettings(w http.ResponseWriter, r *http.Request) {
 	c, err := readConfig()
@@ -482,13 +482,13 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	case "scan":
 		lines = tailLines(bcLog(), 300)
 	case "ipfix":
-		lines = tailLines("/tmp/ipfix-scan.log", 300)
+		lines = tailLines("/tmp/zapret-reloaded-ipfix.log", 300)
 	case "update":
 		lines = tailLines(updateLogFile(), 300)
 	default:
 		all := tailLines("/tmp/syslog.log", 3000)
 		for _, l := range all {
-			if strings.Contains(l, "zapret2") || strings.Contains(l, "nfqws2") {
+			if strings.Contains(l, "zapret-reloaded") || strings.Contains(l, "nfqws2") {
 				lines = append(lines, l)
 			}
 		}

@@ -1,4 +1,4 @@
-// API client for zapret2-web. Every non-GET request carries X-Z2 (CSRF guard).
+// API client for Zapret-Reloaded. Every non-GET request carries X-ZR (CSRF guard).
 
 export class ApiError extends Error {
   status: number
@@ -12,7 +12,7 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
   const res = await fetch('/api' + path, {
     method,
     credentials: 'same-origin',
-    headers: { 'X-Z2': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'X-ZR': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
   let data: any = null
@@ -22,7 +22,7 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
     /* empty body */
   }
   if (!res.ok) {
-    if (res.status === 401) window.dispatchEvent(new Event('z2-logout'))
+    if (res.status === 401) window.dispatchEvent(new Event('zr-logout'))
     throw new ApiError(res.status, data?.error || res.statusText)
   }
   return data as T

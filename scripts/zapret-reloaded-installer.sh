@@ -1,24 +1,23 @@
 #!/bin/sh
-# zapret2 for Asuswrt-Merlin - installer / manager
+# Zapret-Reloaded - installer / manager
 #
 # Install (run on the router over SSH):
-#   mkdir -p /jffs/addons/zapret2 && curl -fsSL \
-#     https://raw.githubusercontent.com/asaddon/Zapret-Reloaded/merlin-support/init.d/merlin/zapret2-installer.sh \
-#     -o /jffs/addons/zapret2/zapret2-installer.sh && sh /jffs/addons/zapret2/zapret2-installer.sh install
+#   mkdir -p /jffs/addons/zapret-reloaded && curl -fsSL \
+#     https://raw.githubusercontent.com/asaddon/Zapret-Reloaded/merlin-support/scripts/zapret-reloaded-installer.sh \
+#     -o /jffs/addons/zapret-reloaded/zapret-reloaded-installer.sh && sh /jffs/addons/zapret-reloaded/zapret-reloaded-installer.sh install
 #
-# Usage: zapret2-installer.sh {install|update|uninstall|status|strategy {scan|status|pick}|menu}
-# After install, run "zapret2" (symlink in /opt/bin if Entware is present) or this script with no args for the menu.
+# Usage: zapret-reloaded-installer.sh {install|update|uninstall|status|strategy {scan|status|pick}|menu}
+# After install, run "zapret-reloaded" (symlink in /opt/bin if Entware is present) or this script with no args for the menu.
 
 REPO="asaddon/Zapret-Reloaded"
-BRANCH="merlin-support"
-ADDON_DIR=/jffs/addons/zapret2
+ADDON_DIR=/jffs/addons/zapret-reloaded
 ENGINE_DIR=$ADDON_DIR/engine
-SELF=$ADDON_DIR/zapret2-installer.sh
-CTL=$ADDON_DIR/zapret2-merlin.sh
-WEB=$ADDON_DIR/zapret2-web
+SELF=$ADDON_DIR/zapret-reloaded-installer.sh
+CTL=$ADDON_DIR/zapret-reloaded.sh
+WEB=$ADDON_DIR/zapret-reloaded-web
 VERSION_FILE=$ADDON_DIR/version
-TAG="#zapret2#"
-TMP=/tmp/zapret2-install
+TAG="#zapret-reloaded#"
+TMP=/tmp/zapret-reloaded-install
 
 say()  { echo "$*"; }
 die()  { echo "ERROR: $*" >&2; rm -rf "$TMP"; exit 1; }
@@ -26,7 +25,7 @@ ask()  { printf '%s [y/N] ' "$1"; read -r a; [ "$a" = y ] || [ "$a" = Y ]; }
 
 check_env()
 {
-	[ -n "$(nvram get buildno 2>/dev/null)" ] || die "this does not look like Asuswrt-Merlin"
+	[ -n "$(nvram get buildno 2>/dev/null)" ] || die "this does not look like a supported router"
 	[ "$(nvram get jffs2_scripts)" = 1 ] || die "enable 'Enable JFFS custom scripts and configs' in Administration > System, then reboot and retry"
 	[ -d /jffs ] && [ -w /jffs ] || die "/jffs is not writable"
 	which curl >/dev/null 2>&1 || die "curl not found"
@@ -48,7 +47,7 @@ detect_arch()
 latest_tag()
 {
 	curl -fsSL --connect-timeout 15 "https://api.github.com/repos/$REPO/releases" 2>/dev/null \
-		| grep -o '"tag_name": *"merlin-v[^"]*"' | head -1 | sed 's/.*"\(merlin-v[^"]*\)"/\1/'
+		| grep -o '"tag_name": *"reloaded-v[^"]*"' | head -1 | sed 's/.*"\(reloaded-v[^"]*\)"/\1/'
 }
 
 installed_version() { cat "$VERSION_FILE" 2>/dev/null; }
@@ -66,10 +65,10 @@ hook_add()
 		return 0
 	else
 		# keep a one-time backup of the original
-		[ -f "$f.zapret2.bak" ] || cp -p "$f" "$f.zapret2.bak"
+		[ -f "$f.zapret-reloaded.bak" ] || cp -p "$f" "$f.zapret-reloaded.bak"
 		# make sure we do not glue our line onto an unterminated last line
 		[ -n "$(tail -c1 "$f")" ] && printf '\n' >> "$f"
-		grep -q '^[[:space:]]*exit\b' "$f" && say "WARNING: $f contains an 'exit' line; zapret2 hook may not run. Move the '$TAG' line above it."
+		grep -q '^[[:space:]]*exit\b' "$f" && say "WARNING: $f contains an 'exit' line; Zapret-Reloaded hook may not run. Move the '$TAG' line above it."
 	fi
 	chmod +x "$f"
 	printf '%s\n' "$line" >> "$f"
@@ -78,7 +77,7 @@ hook_add()
 hook_remove()
 {
 	# $1 = hook file name, $2 = command; removes only our exact line
-	local f=/jffs/scripts/$1 line="$2 $TAG" tmp=/tmp/zapret2-hook.$$
+	local f=/jffs/scripts/$1 line="$2 $TAG" tmp=/tmp/zapret-reloaded-hook.$$
 	[ -f "$f" ] && grep -qxF "$line" "$f" || return 0
 	grep -vxF "$line" "$f" > "$tmp"
 	cat "$tmp" > "$f"   # rewrite in place, keeps permissions
@@ -97,12 +96,12 @@ fetch_and_install()
 	local arch tag base pkg sum want got
 	arch=$(detect_arch) || die "unsupported CPU architecture: $(uname -m)"
 	tag=${1:-$(latest_tag)}
-	[ -n "$tag" ] || die "no merlin release found for $REPO (has a merlin-v* tag been published?)"
+	[ -n "$tag" ] || die "no release found for $REPO (has a reloaded-v* tag been published?)"
 	say "release $tag, architecture $arch"
 
 	rm -rf "$TMP"; mkdir -p "$TMP" || die "cannot create $TMP"
 	base="https://github.com/$REPO/releases/download/$tag"
-	pkg="zapret2-merlin-$arch.tar.gz"
+	pkg="zapret-reloaded-$arch.tar.gz"
 	curl -fsSL --connect-timeout 15 "$base/$pkg" -o "$TMP/$pkg" || die "download failed: $base/$pkg"
 	curl -fsSL --connect-timeout 15 "$base/$pkg.sha256" -o "$TMP/$pkg.sha256" || die "checksum download failed"
 	want=$(awk '{print $1}' "$TMP/$pkg.sha256")
@@ -110,13 +109,13 @@ fetch_and_install()
 	[ -n "$want" ] && [ "$want" = "$got" ] || die "checksum mismatch, aborting"
 	tar -xzf "$TMP/$pkg" -C "$TMP" || die "extract failed"
 
-	local src="$TMP/zapret2-merlin"
+	local src="$TMP/zapret-reloaded"
 	[ -x "$src/nfq2/nfqws2" ] || chmod +x "$src/nfq2/nfqws2"
 	"$src/nfq2/nfqws2" --version >/dev/null 2>&1 || die "downloaded nfqws2 does not run on this router"
 
 	# stop (without setting the 'disabled' flag), swap engine, restart
 	local was_running=0
-	[ -x "$CTL" ] && "$CTL" status 2>/dev/null | grep -q 'nfqws2: running' && was_running=1
+	[ -x "$CTL" ] && "$CTL" status 2>/dev/null | grep -q 'Zapret-Reloaded: running' && was_running=1
 	[ -x "$CTL" ] && "$CTL" stop temp >/dev/null 2>&1
 
 	mkdir -p "$ADDON_DIR"
@@ -124,13 +123,13 @@ fetch_and_install()
 	for i in nfq2 lua files blockcheck2.sh blockcheck2.d common config.default LICENSE.txt; do
 		[ -e "$src/$i" ] && cp -R "$src/$i" "$ENGINE_DIR/"
 	done
-	# merlin scripts live in the addon dir; user data (config, lists) is never overwritten.
+	# scripts live in the addon dir; user data (config, lists) is never overwritten.
 	# replace via temp file + mv so running scripts/binaries keep their old inode (no "text file busy",
 	# and this installer is not rewritten underneath the shell that is executing it)
-	for i in zapret2-merlin.sh blockcheck-run.sh ipfix-scan.sh zapret2-installer.sh; do
-		[ -f "$src/merlin/$i" ] && install_file "$src/merlin/$i" "$ADDON_DIR/$i"
+	for i in zapret-reloaded.sh blockcheck-run.sh ipfix-scan.sh zapret-reloaded-installer.sh; do
+		[ -f "$src/scripts/$i" ] && install_file "$src/scripts/$i" "$ADDON_DIR/$i"
 	done
-	[ -f "$src/zapret2-web" ] && install_file "$src/zapret2-web" "$WEB"
+	[ -f "$src/zapret-reloaded-web" ] && install_file "$src/zapret-reloaded-web" "$WEB"
 	chmod +x "$ENGINE_DIR/nfq2/nfqws2"
 	echo "$tag" > "$VERSION_FILE"
 	rm -rf "$TMP"
@@ -138,7 +137,7 @@ fetch_and_install()
 	hook_add services-start "$CTL boot"
 	hook_add firewall-start "$CTL fwrules"
 	[ -x "$WEB" ] && hook_add services-start "$WEB start"
-	[ -d /opt/bin ] && ln -sf "$SELF" /opt/bin/zapret2
+	[ -d /opt/bin ] && ln -sf "$SELF" /opt/bin/zapret-reloaded
 
 	# first run writes the default config
 	"$CTL" status >/dev/null 2>&1
@@ -193,7 +192,7 @@ do_install()
 	say "installed $(installed_version) and started. Run 'sh $SELF' for the menu."
 	if [ "$fresh" = 1 ]; then
 		say ""
-		say "zapret2 is using a default strategy tuned for one ISP; it may not work on yours."
+		say "Zapret-Reloaded is using a default strategy tuned for one ISP; it may not work on yours."
 		if [ -t 0 ] && ask "Scan for the best strategy for your connection now?"; then
 			strategy_scan
 		else
@@ -217,25 +216,25 @@ do_update()
 
 do_uninstall()
 {
-	ask "Remove zapret2 and its firewall rules?" || return 0
+	ask "Remove Zapret-Reloaded and its firewall rules?" || return 0
 	[ -x "$CTL" ] && "$CTL" stop temp >/dev/null 2>&1
 	[ -x "$ADDON_DIR/ipfix-scan.sh" ] && "$ADDON_DIR/ipfix-scan.sh" cron-off >/dev/null 2>&1
 	scan_running && kill "$(cat "$BC_PID")" 2>/dev/null
 	[ -x "$WEB" ] && "$WEB" stop >/dev/null 2>&1
 	hooks_remove
-	[ -L /opt/bin/zapret2 ] && rm -f /opt/bin/zapret2
+	[ -L /opt/bin/zapret-reloaded ] && rm -f /opt/bin/zapret-reloaded
 	if ask "Also delete your config and lists in $ADDON_DIR?"; then
 		rm -rf "$ADDON_DIR"
 	else
 		rm -rf "$ENGINE_DIR" "$VERSION_FILE" "$CTL" "$WEB" "$ADDON_DIR/blockcheck-run.sh" "$ADDON_DIR/ipfix-scan.sh"
 	fi
-	say "zapret2 removed"
+	say "Zapret-Reloaded removed"
 }
 
 # ---------- strategy finder (wraps blockcheck-run.sh) ----------
-BC_PID=/tmp/zapret2-blockcheck.pid
-BC_SUMMARY=$ADDON_DIR/blockcheck2-summary.txt
-BC_STATUS=$ADDON_DIR/blockcheck2-status.txt
+BC_PID=/tmp/zapret-reloaded-blockcheck.pid
+BC_SUMMARY=$ADDON_DIR/blockcheck-summary.txt
+BC_STATUS=$ADDON_DIR/blockcheck-status.txt
 SCAN_DOMAINS_FILE=$ADDON_DIR/scan-domains
 DEFAULT_DOMAINS="pornhub.com xvideos.com xnxx.com"
 TAB=$(printf '\t')
@@ -262,7 +261,7 @@ strategy_scan()
 	[ -n "$d" ] || d="$last"
 	echo "$d" > "$SCAN_DOMAINS_FILE"
 	say "The scan turns the bypass OFF while it runs and takes about 15-20 minutes per site."
-	say "It keeps running if you close SSH. zapret2 is restored automatically when it ends."
+	say "It keeps running if you close SSH. Zapret-Reloaded is restored automatically when it ends."
 	if [ -t 0 ]; then ask "Start the scan now?" || return 0; fi
 	rm -f "$BC_SUMMARY"
 	DOMAINS="$d" nohup sh "$ADDON_DIR/blockcheck-run.sh" >/dev/null 2>&1 &
@@ -312,7 +311,7 @@ strategy_candidates()
 	}' "$BC_SUMMARY" | sort -t "$TAB" -k1,1nr -k2,2n | head -n 10 | cut -f1,3,4
 }
 
-current_strategy() { ( . "$ADDON_DIR/config" 2>/dev/null; echo "$NFQWS2_STRATEGY" ); }
+current_strategy() { ( . "$ADDON_DIR/config" 2>/dev/null; echo "${STRATEGY:-$NFQWS2_STRATEGY}" ); }
 
 test_sites()
 {
@@ -327,12 +326,12 @@ test_sites()
 
 apply_strategy()
 {
-	local cfg=$ADDON_DIR/config tmp=/tmp/zapret2-cfg.$$ q
+	local cfg=$ADDON_DIR/config tmp=/tmp/zapret-reloaded-cfg.$$ q
 	cp -p "$cfg" "$cfg.prev"
 	# single-quote the value so it is stored verbatim (strategies contain quotes, # and <)
 	q=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
-	grep -v '^NFQWS2_STRATEGY=' "$cfg" > "$tmp"
-	printf "NFQWS2_STRATEGY='%s'\n" "$q" >> "$tmp"
+	grep -vE '^(STRATEGY|NFQWS2_STRATEGY)=' "$cfg" > "$tmp"
+	printf "STRATEGY='%s'\n" "$q" >> "$tmp"
 	cat "$tmp" > "$cfg"; rm -f "$tmp"
 	[ "$(current_strategy)" = "$1" ] || { cp -p "$cfg.prev" "$cfg"; die "failed to write strategy to config, restored previous config"; }
 	"$CTL" restart >/dev/null 2>&1
@@ -352,7 +351,7 @@ strategy_pick()
 {
 	if scan_running; then strategy_status; return 0; fi
 	[ -s "$BC_SUMMARY" ] || { say "no scan results yet, run a scan first"; return 0; }
-	local list=/tmp/zapret2-cand.$$ n=0 c strat score desc
+	local list=/tmp/zapret-reloaded-cand.$$ n=0 c strat score desc
 	strategy_candidates > "$list"
 	[ -s "$list" ] || { rm -f "$list"; say "the scan found no working strategy for your sites"; return 0; }
 	echo "Current strategy:"
@@ -406,7 +405,7 @@ menu()
 {
 	while :; do
 		echo
-		echo "zapret2 for Merlin  [$(installed_version)]"
+		echo "Zapret-Reloaded  [$(installed_version)]"
 		echo " 1) Status         6) Find best strategy"
 		echo " 2) Start          7) Edit config"
 		echo " 3) Stop           8) Update"

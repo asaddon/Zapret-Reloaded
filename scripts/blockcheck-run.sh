@@ -1,20 +1,20 @@
 #!/bin/sh
-# Run blockcheck2 on the router with the bypass stopped, then ALWAYS restore zapret2.
+# Run blockcheck2 on the router with the bypass stopped, then ALWAYS restore Zapret-Reloaded.
 # Usage: nohup sh blockcheck-run.sh >/dev/null 2>&1 &
 # Env overrides: DOMAINS, CAP_SECONDS, SCANLEVEL
 
-D=/jffs/addons/zapret2
-Z2=$D/zapret2-merlin.sh
-Z2DIR=$D/engine
-LOG=/tmp/blockcheck2-run.log
-SUMMARY=$D/blockcheck2-summary.txt
-STATUS=$D/blockcheck2-status.txt
+D=/jffs/addons/zapret-reloaded
+CTL=$D/zapret-reloaded.sh
+ENGINEDIR=$D/engine
+LOG=/tmp/zapret-reloaded-blockcheck.log
+SUMMARY=$D/blockcheck-summary.txt
+STATUS=$D/blockcheck-status.txt
 
 DOMAINS=${DOMAINS:-"pornhub.com xvideos.com xnxx.com"}
 CAP_SECONDS=${CAP_SECONDS:-12600}
 SCANLEVEL=${SCANLEVEL:-veryquick}
 
-# remember whether zapret2 was meant to be running
+# remember whether Zapret-Reloaded was meant to be running
 if [ -f $D/disabled ]; then WAS_ON=0; else WAS_ON=1; fi
 
 say() { echo "$(date '+%F %T') $*" >> $STATUS; }
@@ -23,30 +23,30 @@ restore()
 {
 	killall nfqws2 2>/dev/null
 	if [ $WAS_ON = 1 ]; then
-		say "restoring zapret2"
-		$Z2 start >> $STATUS 2>&1
+		say "restoring Zapret-Reloaded"
+		$CTL start >> $STATUS 2>&1
 	else
-		say "zapret2 was disabled before the scan, leaving it stopped"
+		say "Zapret-Reloaded was disabled before the scan, leaving it stopped"
 	fi
-	say "state: $($Z2 status | head -2 | tr '\n' ' ')"
+	say "state: $($CTL status | head -2 | tr '\n' ' ')"
 }
-PIDFILE=/tmp/zapret2-blockcheck.pid
+PIDFILE=/tmp/zapret-reloaded-blockcheck.pid
 if [ -f $PIDFILE ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; then echo "scan already running"; exit 1; fi
 echo $$ > $PIDFILE
 trap 'restore; rm -f $PIDFILE' EXIT
 trap 'kill $BC 2>/dev/null; exit 1' INT TERM HUP
 
 : > $STATUS
-say "start. domains=$DOMAINS cap=${CAP_SECONDS}s scanlevel=$SCANLEVEL zapret2_was_on=$WAS_ON"
+say "start. domains=$DOMAINS cap=${CAP_SECONDS}s scanlevel=$SCANLEVEL was_on=$WAS_ON"
 
-# blockcheck2 needs 'id' which Merlin lacks
+# blockcheck2 needs 'id' which the router firmware lacks
 mkdir -p /tmp/shim && printf '#!/bin/sh\necho 0\n' > /tmp/shim/id && chmod +x /tmp/shim/id
 export PATH=/tmp/shim:$PATH
 
-$Z2 stop temp >> $STATUS 2>&1
+$CTL stop temp >> $STATUS 2>&1
 sleep 2
 
-cd $Z2DIR || exit 1
+cd $ENGINEDIR || exit 1
 BATCH=1 DOMAINS="$DOMAINS" IPVS=4 ENABLE_HTTP=0 ENABLE_HTTPS_TLS12=1 ENABLE_HTTPS_TLS13=1 \
 ENABLE_HTTP3=0 REPEATS=1 SCANLEVEL=$SCANLEVEL CURL_MAX_TIME=3 ./blockcheck2.sh > $LOG 2>&1 &
 BC=$!

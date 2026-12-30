@@ -6,8 +6,8 @@ import { Section, toast } from '../components'
 
 const fields = [
   { key: 'PORTS_TCP', label: 'TCP ports', help: 'Comma separated, e.g. 80,443' },
-  { key: 'PKT_OUT', label: 'Outgoing packets per connection', help: 'How many first packets go to nfqws2' },
-  { key: 'PKT_IN', label: 'Incoming packets per connection', help: 'Replies sent to nfqws2' },
+  { key: 'PKT_OUT', label: 'Outgoing packets per connection', help: 'How many first packets are processed' },
+  { key: 'PKT_IN', label: 'Incoming packets per connection', help: 'Replies processed' },
   { key: 'WAN_IF', label: 'WAN interface', help: 'Empty = detect automatically (ppp0 for PPPoE)' },
   { key: 'SCOPE_IP', label: 'Test mode: only this IP', help: 'Empty = whole network. Set a LAN client IP to try changes safely' },
 ]
@@ -65,9 +65,9 @@ export default function Settings() {
     <Stack spacing={3}>
       <FormControlLabel
         control={<Switch checked={restart} onChange={(e) => setRestart(e.target.checked)} />}
-        label="Restart zapret2 after saving"
+        label="Restart Zapret-Reloaded after saving"
       />
-      <Section title="Firewall" subtitle="Which traffic is sent to nfqws2">
+      <Section title="Firewall" subtitle="Which traffic is sent to Zapret-Reloaded">
         <Grid container spacing={2}>
           {fields.map((f) => (
             <Grid key={f.key} size={{ xs: 12, sm: 6 }}>

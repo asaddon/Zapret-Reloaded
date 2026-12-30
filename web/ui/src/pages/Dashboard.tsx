@@ -38,7 +38,7 @@ export default function Dashboard() {
     setBusy(action)
     try {
       const r = await api<{ ok: boolean; output: string }>(`/service/${action}`, 'POST')
-      toast(r.ok ? `zapret2 ${action}ed` : `${action} failed: ${r.output}`, r.ok ? 'success' : 'error')
+      toast(r.ok ? `Zapret-Reloaded ${action}ed` : `${action} failed: ${r.output}`, r.ok ? 'success' : 'error')
     } catch (e: any) {
       toast(e.message, 'error')
     } finally {
@@ -60,8 +60,8 @@ export default function Dashboard() {
   if (st.isLoading) return <LinearProgress />
   if (st.error) return <Alert severity="error">{(st.error as Error).message}</Alert>
   const s = st.data!
-  const out = s.rules?.find((r) => r.chain === 'ZAPRET2_OUT')
-  const inn = s.rules?.find((r) => r.chain === 'ZAPRET2_IN')
+  const out = s.rules?.find((r) => r.chain === 'ZAPRET_RELOADED_OUT')
+  const inn = s.rules?.find((r) => r.chain === 'ZAPRET_RELOADED_IN')
 
   return (
     <Stack spacing={3}>
@@ -72,14 +72,14 @@ export default function Dashboard() {
       )}
       {!s.running && !s.scanRunning && (
         <Alert severity="error">
-          zapret2 is stopped: blocked sites will not load.{' '}
+          Zapret-Reloaded is stopped: blocked sites will not load.{' '}
           {!s.autostart && 'Autostart is off because it was stopped on purpose.'}
         </Alert>
       )}
 
       <Section
         title="Service"
-        subtitle={`${s.router.model || 'Router'} · firmware ${s.router.firmware || '?'} · zapret2 ${s.version || '?'}`}
+        subtitle={`${s.router.model || 'Router'} · firmware ${s.router.firmware || '?'} · ${s.version || '?'}`}
         action={<StateChip on={s.running} />}
       >
         <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', gap: 1.5 }} useFlexGap>
@@ -101,20 +101,20 @@ export default function Dashboard() {
           <Stat label="Uptime" value={s.running ? fmtDuration(s.uptimeSec) : '—'} hint={s.running ? `pid ${s.pid}` : undefined} />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
-          <Stat label="Memory" value={s.running ? fmtBytes(s.rssKB * 1024) : '—'} hint="nfqws2 resident" />
+          <Stat label="Memory" value={s.running ? fmtBytes(s.rssKB * 1024) : '—'} hint="daemon resident" />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
           <Stat
             label="Outgoing queued"
             value={out ? out.packets.toLocaleString() : '—'}
-            hint={out ? `${fmtBytes(out.bytes)} to nfqws2` : 'no rules'}
+            hint={out ? `${fmtBytes(out.bytes)} processed` : 'no rules'}
           />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
           <Stat
             label="Incoming queued"
             value={inn ? inn.packets.toLocaleString() : '—'}
-            hint={inn ? `${fmtBytes(inn.bytes)} to nfqws2` : 'no rules'}
+            hint={inn ? `${fmtBytes(inn.bytes)} processed` : 'no rules'}
           />
         </Grid>
       </Grid>
@@ -148,7 +148,7 @@ export default function Dashboard() {
       </Grid>
 
       <Section title="Active strategy" subtitle="Change it on the Strategy tab">
-        <Tooltip title="nfqws2 desync options">
+        <Tooltip title="DPI desync options">
           <Box>
             <Mono>{s.strategy}</Mono>
           </Box>
