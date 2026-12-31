@@ -1,45 +1,49 @@
 # Zapret-Reloaded
 
-A router-ready DPI bypass manager with a standalone web dashboard, zero-disruption strategy finder, multi-profile routing, DPI diagnostics, live traffic monitor, and auto-healing watchdog — built for ARM and ARM64 routers with `iptables` + `NFQUEUE` and JFFS script hooks.
+![GitHub Release](https://img.shields.io/github/v/release/asaddon/Zapret-Reloaded)
+![GitHub Downloads](https://img.shields.io/github/downloads/asaddon/Zapret-Reloaded/total)
+![License](https://img.shields.io/github/license/asaddon/Zapret-Reloaded)
+[![Build](https://github.com/asaddon/Zapret-Reloaded/actions/workflows/release.yml/badge.svg)](https://github.com/asaddon/Zapret-Reloaded/actions/workflows/release.yml)
 
-> Powered by the upstream DPI bypass engine by `bol-van` (MIT). Upstream source files are mirrored cleanly on `master` and synced automatically into `main` every 12 hours.
+Zapret-Reloaded runs on ARM and ARM64 routers to bypass DPI-based HTTP/HTTPS blocking. It queues the first packets of each TCP connection through `iptables` and `NFQUEUE` so the ISP's inspection box cannot classify the TLS ClientHello or HTTP request, while the destination server still receives valid data. Because it runs on the router, every device on the LAN is covered with nothing installed on the clients.
 
----
+The default setup runs a lightweight strategy globally and optionally routes stubborn domains through a separate heavier profile (`hosts-stubborn.txt`), keeping normal browsing fast. Everything is managed from a single-binary web UI on port `8088` or the interactive SSH menu.
+
+If you do not know which technique your ISP needs, Quick Finder tests presets against your own connection in an isolated queue without stopping live traffic. Batch Detector and Deep Diagnostic tell you whether a failure is DPI, DNS hijacking, an IP block, or a server-side error, and the optional Watchdog re-checks watched sites on a schedule and rolls back automatically if a replacement fails live verification.
 
 ## Features
 
-- **Standalone Web Dashboard (port `8088`)** — Fast Go + React 19 / MUI 7 single-binary dashboard with authenticated sessions, CSRF protection, collapsible sidebar, and dark/light themes.
-- **Zero-Disruption Quick Strategy Finder** — Tests curated fast and stubborn-site presets using an isolated firewall mark and secondary `NFQUEUE`, so your live bypass stays online while scanning. Supports 1–3× confirmation rounds, TLS mode selection, CDN sanity checks, latency comparison, and saved winning presets.
-- **Deep Scan & Benchmarking** — Runs exhaustive `blockcheck2` scans when presets aren't enough, then benchmarks discovered candidates without interrupting active traffic.
-- **Multi-Profile Stubborn Sites** — Route specific stubborn domains through a heavier window-shrink strategy while keeping a lightweight fast strategy for all everyday traffic.
-- **DPI Detector & Deep Site Diagnostic**
-  - *Batch Detector*: Compares up to 20 sites **Direct** (bypassing Zapret-Reloaded) vs **Through Zapret-Reloaded**, detects Fake DNS via DoH (`1.1.1.1` / Google), checks TLS 1.2 fallback, and flags sites broken by your current strategy.
-  - *Deep Diagnostic*: Step-by-step analysis of a single domain or URL — local DNS vs DoH, per-IP TCP port 443 reachability, TLS handshake timings, Cloudflare challenge detection, and automatic alternate Cloudflare edge IP scanning for IP-level blocks.
-- **Live Traffic Monitor** — Per-device connection view from `/proc/net/nf_conntrack` showing exact domains (decoded from AdGuard Home's `querylog.json` when installed, with reverse DNS fallback), active profile tags (`main` / `stubborn` / `excluded` / `other`), and 1-click **Stubborn** / **Exclude** actions.
-- **Auto-Healing Watchdog** — Off by default. Periodically checks watched sites behind a WAN/CDN sanity guard; after repeated failures, searches for a 2×-confirmed replacement strategy, verifies it live, and automatically rolls back if verification fails.
-- **Firewall & Mode Controls**
-  - Choose between **All traffic** mode (fastest, recommended) or optional tuned **Autohostlist** mode (learns blocked sites automatically, auto-bumps packet queuing to 16, and provides a live-reloading editor in Settings).
-  - Optional **Block QUIC (UDP 443)** toggle scoped strictly to LAN-to-WAN `FORWARD` traffic (`-i br+ -o $WAN_IF`), forcing browsers onto TCP 443 without touching router-originated VPNs/WireGuard.
-  - Editable **Excluded sites** list and single-IP **test scope** (`SCOPE_IP`).
-- **High-Signal Logs** — Dedicated size-capped `/tmp/zapret-reloaded.log` recording only meaningful lifecycle, strategy, watchdog, scan, and diagnostic events (works even when router `syslogd` runs at a quiet log level).
-- **USB-Aware, Non-Destructive Installer** — Automatically places binaries on mounted Entware USB storage (`/opt/share/zapret-reloaded`) when available to save JFFS space, and manages only its own tagged lines in `/jffs/scripts/*` without touching unrelated scripts.
-
----
+- Zero-disruption preset scanner (Quick Finder) using a separate firewall mark and queue (`QNUM + 1`), with 1–3x confirmation rounds, TLS mode selection, CDN sanity checks, latency comparison, and saved winning presets
+- Exhaustive `blockcheck2` Deep Scan with isolated benchmarking of discovered candidates
+- Multi-profile routing: a fast global strategy paired with a separate window-shrink strategy for stubborn domains (`hosts-stubborn.txt`)
+- DPI Detector comparing up to 20 sites directly (bypassing Zapret-Reloaded) vs through the active strategy, with DoH comparison (`1.1.1.1` / Google) for Fake DNS detection and TLS 1.2 retry
+- Deep Site Diagnostic for single domains or URLs: local DNS vs DoH, per-IP TCP port 443 checks, TLS handshake timing, Cloudflare challenge detection, and alternate Cloudflare edge IP scanning when an IP block is hit
+- Live Traffic view built from `/proc/net/nf_conntrack` and DHCP leases, decoding exact domain names from AdGuard Home's `querylog.json` (with reverse DNS fallback), tagging active profiles (`main`, `stubborn`, `excluded`, `other`), and offering one-click list additions
+- Optional Watchdog with WAN/CDN sanity gating, configurable retries and cooldown, 2x-confirmed strategy replacement, and automatic rollback if live checks fail
+- Optional Autohostlist mode (`AUTO_HOSTLIST=1`) tuned to `--hostlist-auto-fail-threshold=2 --hostlist-auto-retrans-threshold=2 --hostlist-auto-retrans-reset=1 --hostlist-auto-incoming-maxseq=1500`, automatically raising queued packets to 16 and exposing a live-reloading editor
+- Optional LAN-to-WAN QUIC blocking (`BLOCK_QUIC=1`) on `FORWARD -i br+ -o $WAN_IF` UDP 443 so browsers fall back to TCP 443 without touching router-originated VPN or WireGuard tunnels
+- Single-IP test scope (`SCOPE_IP`) and plain-text excluded domain list (`hosts-exclude.txt`)
+- Dedicated, size-capped event log at `/tmp/zapret-reloaded.log` (64 KB / 300 lines) capturing service lifecycle, strategy changes, Watchdog transitions, and scan summaries regardless of the router's `syslogd` log level
+- Embedded Go + React web dashboard on port `8088` with session auth, CSRF header checks, collapsible sidebar, and dark/light themes
+- Non-destructive installer that keeps only its own tagged lines in `/jffs/scripts/*` and places binaries on Entware USB storage (`/opt/share/zapret-reloaded`) when available
 
 ## Requirements
 
-- ARM (`arm`) or ARM64 (`arm64`) Linux router firmware with:
-  - `iptables` with `mangle`, `NFQUEUE`, `connbytes`, and `mark` support
-  - `/jffs/scripts/*` hook support
-  - `curl` (bundled in firmware or Entware)
-- **Recommended:** Mounted USB drive with Entware (`/opt`) so binaries live off JFFS.
-- **Optional:** AdGuard Home (enables exact domain names in the **Traffic** page; otherwise reverse DNS is used).
+- ARM (`arm`) or ARM64 (`arm64`) Linux router firmware with `/jffs/scripts/*` hook support
+- `iptables` with `mangle`, `NFQUEUE`, `connbytes`, and `mark` match support (plus `filter`/`REJECT` if enabling `BLOCK_QUIC`)
+- `curl` (firmware built-in or Entware)
+- Optional: mounted USB drive with Entware (`/opt`) to keep binaries off JFFS
+- Optional: AdGuard Home for exact domain names in the Traffic view (falls back to reverse DNS when absent)
 
----
+> [!NOTE]
+> The installer automatically detects mounted Entware USB storage and stores binaries under `/opt/share/zapret-reloaded`, leaving only config, hostlists, and control scripts in `/jffs/addons/zapret-reloaded`.
 
-## Quick Install
+> [!IMPORTANT]
+> If hardware flow offloading skips mangle hooks on a connection, or if mobile browsers negotiate HTTP/3 over UDP 443, TCP bypass rules will not see that traffic.
 
-Run over SSH on your router:
+## Installation
+
+Run on the router over SSH:
 
 ```sh
 mkdir -p /jffs/addons/zapret-reloaded && curl -fsSL \
@@ -48,60 +52,75 @@ mkdir -p /jffs/addons/zapret-reloaded && curl -fsSL \
   sh /jffs/addons/zapret-reloaded/zapret-reloaded-installer.sh install
 ```
 
-After installation:
-- Run `zapret-reloaded` (if Entware is present) or `sh /jffs/addons/zapret-reloaded/zapret-reloaded-installer.sh` to open the interactive CLI menu.
-- Open the web dashboard at `http://<router-ip>:8088` (default LAN example: `http://10.1.1.1:8088`).
+Then open `http://<router-ip>:8088`.
 
-### Update & Uninstall
+| | |
+| --- | --- |
+| Config | `/jffs/addons/zapret-reloaded/config` |
+| Exclude list | `/jffs/addons/zapret-reloaded/hosts-exclude.txt` |
+| Stubborn list | `/jffs/addons/zapret-reloaded/hosts-stubborn.txt` |
+| Autohostlist | `/jffs/addons/zapret-reloaded/hosts-auto.txt` |
+| Binaries | `/opt/share/zapret-reloaded/` (USB) or `/jffs/addons/zapret-reloaded/` |
+| Service script | `/jffs/addons/zapret-reloaded/zapret-reloaded.sh` |
+| Event log | `/tmp/zapret-reloaded.log` |
+| CLI menu | `zapret-reloaded` (Entware) or `sh /jffs/addons/zapret-reloaded/zapret-reloaded-installer.sh` |
+
+Update or remove using the same script:
 
 ```sh
-# Update to the latest GitHub release
+# Update to the latest release
 sh /jffs/addons/zapret-reloaded/zapret-reloaded-installer.sh update
 
-# Uninstall (removes only Zapret-Reloaded files and tagged hook lines)
+# Remove Zapret-Reloaded files and tagged /jffs/scripts/* lines
 sh /jffs/addons/zapret-reloaded/zapret-reloaded-installer.sh uninstall
 ```
 
----
+Installer CLI subcommands: `install`, `update`, `uninstall`, `status`, `strategy {scan|status|pick}`, `menu`.
 
-## Dashboard Pages
+## Strategy modes
 
-| Page | Purpose |
-| --- | --- |
-| **Dashboard** | Start/stop/restart controls, uptime, memory, live `pkts/s` packet rates, network mode, QUIC & Watchdog status, active Main + Stubborn strategy |
-| **Strategy** | 3-tab hub: **Quick Finder** (zero-disruption preset scanner), **Deep Scan** (`blockcheck2` + benchmarking), and **Custom** flags editor |
-| **Detector** | **Batch Detector** (Direct vs Through Zapret + DoH Fake DNS) and **Deep Diagnostic** (single-site DNS, TCP 443, TLS, Cloudflare edge IP scan) |
-| **Traffic** | Per-device live connections with domain resolution, profile badges, and 1-click Stubborn / Exclude buttons |
-| **Watchdog** | Scheduled health checks, cooldown/retry settings, auto-heal with rollback, and event history |
-| **Settings** | Firewall ports/packets, `BLOCK_QUIC`, `AUTO_HOSTLIST` + live learned list editor, **Stubborn sites (Multi-profile)**, and **Excluded sites** |
-| **Logs** | Dedicated Zapret-Reloaded event log, last deep strategy scan log, and last update log with **Clear** / **Refresh** |
-| **System** | One-click release updates, version/router info, and dashboard password change |
+- **All traffic (default):** Runs `STRATEGY` across all queued TCP traffic on `PORTS_TCP` (`80,443`), skipping domains in `hosts-exclude.txt`. Lowest latency, zero first-click delay on new domains or CDNs.
+- **Multi-profile stubborn sites:** Adding domains to `hosts-stubborn.txt` puts them on a first-priority profile (`STUBBORN_STRATEGY`, defaulting to `wssize_fixer:wsize=1:scale=6:cutoff=d2` + `multidisorder`) while leaving everyday sites on your fast main strategy.
+- **Autohostlist (`AUTO_HOSTLIST=1`):** Leaves unlisted domains untouched and learns blocked ones automatically after 2 failures within 60 seconds (`incoming-maxseq=1500` avoids most small background API/telemetry false positives). Queues 16 packets per direction instead of 8 so the engine does not miss retransmissions or late RSTs. Can be combined with `hosts-stubborn.txt`.
 
----
+## Troubleshooting
 
-## File Locations
+Check `/tmp/zapret-reloaded.log` (or the **Logs** page) for service starts, strategy changes, Watchdog actions, and scan summaries. For a single domain over SSH, run:
 
-| Path | Purpose |
-| --- | --- |
-| `/jffs/addons/zapret-reloaded/config` | Main configuration file |
-| `/jffs/addons/zapret-reloaded/hosts-exclude.txt` | Excluded domains (never modified) |
-| `/jffs/addons/zapret-reloaded/hosts-stubborn.txt` | Stubborn domains (multi-profile routing) |
-| `/jffs/addons/zapret-reloaded/hosts-auto.txt` | Auto-learned domains (when Autohostlist mode is enabled) |
-| `/opt/share/zapret-reloaded/` | Engine, `mdig`, Lua libraries, and `zapret-reloaded-web` (falls back to JFFS if no USB) |
-| `/tmp/zapret-reloaded.log` | High-signal service & dashboard event log (auto-capped at 64 KB / 300 lines) |
+```sh
+sh /jffs/addons/zapret-reloaded/site-check.sh example.com
+```
 
----
+Common causes when a site still fails:
 
-## Releases & Automation
+- **HTTP/3 (QUIC) on mobile browsers.** iOS Safari and Android Chrome aggressively prefer UDP 443, bypassing TCP rules. Enable **Block QUIC (UDP 443)** under **Settings → Firewall**. It only matches `FORWARD -i br+ -o $WAN_IF` so router-side VPN/WireGuard tunnels are unaffected (avoid turning it on if a LAN device runs a VPN on UDP 443).
+- **iCloud Private Relay or device VPNs.** Traffic sent over a relay or VPN skips local TCP inspection and rewriting.
+- **IP-level block.** If **Detector → Deep Diagnostic** shows TCP port 443 dropping on every resolved IP, packet desync cannot help because no connection opens. For Cloudflare-hosted domains, Deep Diagnostic tests alternate edge IPs you can pin in AdGuard Home under **Filters → DNS rewrites**.
+- **Separate CDN domains.** A main page may load while images or video fail on another hostname. Check **Traffic** while loading the page to spot blocked CDN domains and add them to **Stubborn sites** if needed.
+- **False positives in Autohostlist.** Short background API calls or cancelled connections can still occasionally trigger a failure. Edit or clear learned entries under **Settings → Learned blocked sites** (changes reload live without restarting).
 
-- **Releases** (`.github/workflows/release.yml`): Pushing a tag matching `r[0-9]+*` builds static `arm` and `arm64` archives containing the DPI engine, `mdig`, Lua libraries, scripts, and the embedded React + Go web dashboard, along with SHA-256 checksums.
-- **Upstream Sync** (`.github/workflows/upstream-sync.yml`): Runs every 12 hours (and on manual dispatch) to fast-forward `master` from `bol-van/zapret2` and cleanly merge updates into `main` without creating unintended releases.
+## Building from source
 
-For low-level engine parameters and Lua desync scripting details, see the [upstream English manual](docs/manual.en.md).
+Requires Go (1.24+) and Node 22.
 
----
+```sh
+# Build the embedded React dashboard into web/ui/dist
+cd web/ui && npm ci && npm run build
 
-## License & Credits
+# Cross-compile the dashboard binary for 32-bit ARM
+cd .. && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
+  go build -trimpath -ldflags "-s -w -X main.version=dev" -o zapret-reloaded-web .
+```
 
-- MIT License — see [docs/LICENSE.txt](docs/LICENSE.txt).
-- Upstream DPI bypass engine and Lua libraries by **bol-van** ([bol-van/zapret2](https://github.com/bol-van/zapret2)).
+Static `arm` and `arm64` release archives (engine, `mdig`, Lua libraries, scripts, dashboard binary, and SHA-256 checksums) are built by [.github/workflows/release.yml](.github/workflows/release.yml) whenever a tag matching `r[0-9]+*` is pushed.
+
+Upstream commits from `bol-van/zapret2` are mirrored onto `master` and merged into `main` every 12 hours by [.github/workflows/upstream-sync.yml](.github/workflows/upstream-sync.yml). Low-level engine flags and Lua desync scripting are documented in [docs/manual.en.md](docs/manual.en.md).
+
+## Credits
+
+- [bol-van/zapret2](https://github.com/bol-van/zapret2) — upstream DPI bypass engine and Lua desync libraries
+- [DanielLavrushin/b4](https://github.com/DanielLavrushin/b4) — inspiration for the dashboard layout, DPI Detector, Watchdog, and Live Traffic workflows
+
+## License
+
+MIT License — see [docs/LICENSE.txt](docs/LICENSE.txt).
