@@ -70,7 +70,10 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
 
   useEffect(() => {
     const onHash = () => setTab(currentTab())
-    const onLogout = () => qc.setQueryData(['me'], null)
+    const onLogout = () => {
+      qc.setQueryData(['me'], null)
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
+    }
     window.addEventListener('hashchange', onHash)
     window.addEventListener('zr-logout', onLogout)
     return () => {
@@ -90,8 +93,8 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
 
   const logout = async () => {
     await api('/logout', 'POST').catch(() => {})
-    qc.clear()
     qc.setQueryData(['me'], null)
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
   }
 
   const toggleSidebar = () => {
