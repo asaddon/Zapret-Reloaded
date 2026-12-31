@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Alert, Box, Button, Collapse, FormControlLabel, Grid, LinearProgress, Stack, Switch, TextField, Typography } from '@mui/material'
 import CodeIcon from '@mui/icons-material/CodeRounded'
+import RefreshIcon from '@mui/icons-material/RefreshRounded'
+import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api'
 import { Section, toast } from '../components'
@@ -21,10 +23,15 @@ export default function Settings() {
     queryKey: ['stubborn'],
     queryFn: () => api<{ path: string; content: string; strategy: string; defaultStrategy: string }>('/stubborn'),
   })
+  const autoList = useQuery({
+    queryKey: ['autohostlist'],
+    queryFn: () => api<{ path: string; enabled: boolean; content: string; count: number }>('/autohostlist'),
+  })
   const [vals, setVals] = useState<Record<string, string>>({})
   const [hostText, setHostText] = useState('')
   const [stubText, setStubText] = useState('')
   const [stubStrat, setStubStrat] = useState('')
+  const [autoText, setAutoText] = useState('')
   const [showStubFlags, setShowStubFlags] = useState(false)
   const [restart, setRestart] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -41,10 +48,14 @@ export default function Settings() {
       setStubStrat(stubborn.data.strategy)
     }
   }, [stubborn.data])
+  useEffect(() => {
+    if (autoList.data) setAutoText(autoList.data.content)
+  }, [autoList.data])
 
   const quicChanged = settings.data ? (vals.BLOCK_QUIC === '1' ? '1' : '0') !== (settings.data.BLOCK_QUIC === '1' ? '1' : '0') : false
+  const autoChanged = settings.data ? (vals.AUTO_HOSTLIST === '1' ? '1' : '0') !== (settings.data.AUTO_HOSTLIST === '1' ? '1' : '0') : false
   const changed = settings.data ? fields.filter((f) => (vals[f.key] ?? '') !== (settings.data[f.key] ?? '')) : []
-  const changeCount = changed.length + (quicChanged ? 1 : 0)
+  const changeCount = changed.length + (quicChanged ? 1 : 0) + (autoChanged ? 1 : 0)
 
   const save = async () => {
     setBusy(true)
@@ -52,6 +63,7 @@ export default function Settings() {
       const values: Record<string, string> = {}
       changed.forEach((f) => (values[f.key] = vals[f.key] ?? ''))
       if (quicChanged) values.BLOCK_QUIC = vals.BLOCK_QUIC === '1' ? '1' : '0'
+      if (autoChanged) values.AUTO_HOSTLIST = vals.AUTO_HOSTLIST === '1' ? '1' : '0'
       await api('/settings', 'PUT', { values, restart })
       toast(restart ? 'Saved and restarted' : 'Saved')
       qc.invalidateQueries()
@@ -101,6 +113,26 @@ export default function Settings() {
     }
   }
 
+  const autoEntries = autoText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#')).length
+
+  const saveAutoList = async (content: string) => {
+    setBusy(true)
+    try {
+      const r = await api<{ lines: number }>('/autohostlist', 'PUT', { content, restart: false })
+      setAutoText(content)
+      toast(r.lines > 0 ? `Learned list saved (${r.lines} entries, live-reloaded)` : 'Learned list cleared')
+      qc.invalidateQueries({ queryKey: ['autohostlist'] })
+      qc.invalidateQueries({ queryKey: ['status'] })
+    } catch (e: any) {
+      toast(e.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (settings.isLoading) return <LinearProgress />
   if (settings.error) return <Alert severity="error">{(settings.error as Error).message}</Alert>
 
@@ -137,6 +169,20 @@ export default function Settings() {
           />
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 5.5, mt: -0.5 }}>
             Rejects outbound UDP 443 so browsers fall back to TCP 443 through Zapret-Reloaded instead of bypassing it over HTTP/3.
+          </Typography>
+        </Box>
+        <Box sx={{ mt: 1.5 }}>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={vals.AUTO_HOSTLIST === '1'}
+                onChange={(e) => setVals({ ...vals, AUTO_HOSTLIST: e.target.checked ? '1' : '0' })}
+              />
+            }
+            label="Autohostlist mode (only bypass blocked sites)"
+          />
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 5.5, mt: -0.5 }}>
+            Off (recommended): bypasses all web traffic with zero first-load delay. On: leaves normal sites untouched and auto-learns blocked domains on the 1st failure (queues 16 packets; pair with Block QUIC for best results).
           </Typography>
         </Box>
         <Box sx={{ mt: 2 }}>
@@ -202,6 +248,46 @@ export default function Settings() {
           </Typography>
         </Stack>
       </Section>
+
+      {(vals.AUTO_HOSTLIST === '1' || (autoList.data?.count ?? 0) > 0) && (
+        <Section
+          title="Learned blocked sites (Autohostlist)"
+          subtitle={
+            <>
+              Auto-populated by Zapret-Reloaded when a domain fails. Changes reload live without restarting · <code>{autoList.data?.path}</code>
+            </>
+          }
+          action={
+            <Stack direction="row" spacing={1}>
+              <Button size="small" color="inherit" startIcon={<DeleteIcon />} disabled={busy || !autoEntries} onClick={() => saveAutoList('')}>
+                Clear all
+              </Button>
+              <Button size="small" startIcon={<RefreshIcon />} onClick={() => autoList.refetch()}>
+                Refresh
+              </Button>
+            </Stack>
+          }
+        >
+          <TextField
+            multiline
+            minRows={4}
+            maxRows={14}
+            value={autoText}
+            onChange={(e) => setAutoText(e.target.value)}
+            fullWidth
+            placeholder="(no domains learned yet)"
+            slotProps={{ input: { sx: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 13 } } }}
+          />
+          <Stack direction="row" spacing={2} sx={{ mt: 2, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+            <Button variant="contained" disabled={busy || autoText === (autoList.data?.content ?? '')} onClick={() => saveAutoList(autoText)}>
+              Save learned list
+            </Button>
+            <Typography variant="body2" color="text.secondary">
+              {autoEntries} {autoEntries === 1 ? 'domain' : 'domains'} learned
+            </Typography>
+          </Stack>
+        </Section>
+      )}
 
       <Section title="Excluded sites" subtitle={<>Hostnames that are never touched, one per line · <code>{hosts.data?.path}</code></>}>
         <TextField

@@ -49,6 +49,8 @@ export interface Status {
   stubbornCount?: number
   stubbornStrategy?: string
   blockQuic?: boolean
+  autoHostlist?: boolean
+  autoHostlistCount?: number
   scope: string
   scanRunning: boolean
   router: Record<string, string>

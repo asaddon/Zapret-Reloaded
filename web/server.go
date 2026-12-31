@@ -61,6 +61,8 @@ func serve() error {
 	mux.HandleFunc("PUT /api/hostlist", s.auth(s.putHostlist))
 	mux.HandleFunc("GET /api/stubborn", s.auth(s.getStubborn))
 	mux.HandleFunc("PUT /api/stubborn", s.auth(s.putStubborn))
+	mux.HandleFunc("GET /api/autohostlist", s.auth(s.getAutoHostlist))
+	mux.HandleFunc("PUT /api/autohostlist", s.auth(s.putAutoHostlist))
 
 	mux.HandleFunc("GET /api/presets", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, strategyPresets) }))
 	mux.HandleFunc("GET /api/quickscan", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.qs.State()) }))
@@ -332,7 +334,7 @@ func (s *server) service(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": err == nil, "output": out})
 }
 
-var editableKeys = []string{"PORTS_TCP", "BLOCK_QUIC", "PKT_OUT", "PKT_IN", "WAN_IF", "SCOPE_IP", "STRATEGY"}
+var editableKeys = []string{"PORTS_TCP", "BLOCK_QUIC", "AUTO_HOSTLIST", "PKT_OUT", "PKT_IN", "WAN_IF", "SCOPE_IP", "STRATEGY"}
 
 func (s *server) getSettings(w http.ResponseWriter, r *http.Request) {
 	c, err := readConfig()
@@ -527,6 +529,92 @@ func (s *server) putStubborn(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	out := ""
+	if req.Restart {
+		out, _ = serviceAction("restart")
+	}
+	writeJSON(w, map[string]any{"ok": true, "lines": count, "output": out})
+}
+
+func autoHostlistPath() (string, error) {
+	c, err := readConfig()
+	if err != nil {
+		return "", err
+	}
+	pth := c["HOSTLIST_AUTO"]
+	if pth == "" {
+		pth = p("hosts-auto.txt")
+	}
+	return pth, nil
+}
+
+func (s *server) getAutoHostlist(w http.ResponseWriter, r *http.Request) {
+	c, err := readConfig()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	pth := c["HOSTLIST_AUTO"]
+	if pth == "" {
+		pth = p("hosts-auto.txt")
+	}
+	b, _ := os.ReadFile(pth)
+	count := 0
+	for _, l := range strings.Split(strings.ReplaceAll(string(b), "\r", ""), "\n") {
+		l = strings.TrimSpace(l)
+		if l != "" && !strings.HasPrefix(l, "#") {
+			count++
+		}
+	}
+	writeJSON(w, map[string]any{
+		"path":    pth,
+		"enabled": c["AUTO_HOSTLIST"] == "1",
+		"content": string(b),
+		"count":   count,
+	})
+}
+
+func (s *server) putAutoHostlist(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Content string `json:"content"`
+		Restart bool   `json:"restart"`
+	}
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	pth, err := autoHostlistPath()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	seen := map[string]bool{}
+	var clean []string
+	count := 0
+	for _, l := range strings.Split(strings.ReplaceAll(req.Content, "\r", ""), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		key := strings.ToLower(l)
+		if !strings.HasPrefix(l, "#") {
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			count++
+		}
+		clean = append(clean, l)
+	}
+	data := strings.Join(clean, "\n")
+	if data != "" {
+		data += "\n"
+	}
+	if err := os.WriteFile(pth, []byte(data), 0666); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = os.Chmod(pth, 0666)
 	out := ""
 	if req.Restart {
 		out, _ = serviceAction("restart")

@@ -339,6 +339,15 @@ func getTraffic(webOnly bool) (trafficResp, error) {
 	if stubPath == "" {
 		stubPath = p("hosts-stubborn.txt")
 	}
+	autoMode := c["AUTO_HOSTLIST"] == "1"
+	var autoList []string
+	if autoMode {
+		autoPath := c["HOSTLIST_AUTO"]
+		if autoPath == "" {
+			autoPath = p("hosts-auto.txt")
+		}
+		autoList = loadHostSet(autoPath)
+	}
 	exclList := loadHostSet(exclPath)
 	stubList := loadHostSet(stubPath)
 	portSet := parsePortSet(c["PORTS_TCP"])
@@ -421,6 +430,12 @@ func getTraffic(webOnly bool) (trafficResp, error) {
 				profile = "excluded"
 			case hostMatches(dom, stubList):
 				profile = "stubborn"
+			case autoMode:
+				if hostMatches(dom, autoList) {
+					profile = "main"
+				} else {
+					profile = "other"
+				}
 			default:
 				profile = "main"
 			}
@@ -476,11 +491,13 @@ func getTraffic(webOnly bool) (trafficResp, error) {
 			rdnsBudget--
 			if n := lookupRDNSQuick(rows[i].DstIP); n != "" {
 				rows[i].Domain = n
-				if rows[i].Profile == "main" {
+				if rows[i].Profile == "main" || (autoMode && rows[i].Profile == "other" && rows[i].Proto == "TCP" && portSet[rows[i].Dport]) {
 					if hostMatches(n, exclList) {
 						rows[i].Profile = "excluded"
 					} else if hostMatches(n, stubList) {
 						rows[i].Profile = "stubborn"
+					} else if autoMode && hostMatches(n, autoList) {
+						rows[i].Profile = "main"
 					}
 				}
 			}

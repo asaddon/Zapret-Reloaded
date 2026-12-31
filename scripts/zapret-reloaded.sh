@@ -35,6 +35,9 @@ PKT_OUT=8
 PKT_IN=8
 # hostnames that must never be touched (one per line), optional
 HOSTLIST_EXCLUDE="$ADDON_DIR/hosts-exclude.txt"
+# autohostlist mode: 0 = bypass all traffic (fastest, recommended), 1 = learn blocked sites automatically
+AUTO_HOSTLIST=0
+HOSTLIST_AUTO="$ADDON_DIR/hosts-auto.txt"
 # stubborn sites (one hostname per line) handled by a heavier profile so normal browsing stays fast
 HOSTLIST_STUBBORN="$ADDON_DIR/hosts-stubborn.txt"
 STUBBORN_STRATEGY='--lua-desync=wssize_fixer:wsize=1:scale=6:cutoff=d2 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3'
@@ -55,6 +58,7 @@ load_config()
 	. "$CONFIG"
 	[ -z "$STRATEGY" ] && [ -n "$NFQWS2_STRATEGY" ] && STRATEGY="$NFQWS2_STRATEGY"
 	[ -n "$HOSTLIST_STUBBORN" ] || HOSTLIST_STUBBORN="$ADDON_DIR/hosts-stubborn.txt"
+	[ -n "$HOSTLIST_AUTO" ] || HOSTLIST_AUTO="$ADDON_DIR/hosts-auto.txt"
 	[ -n "$STUBBORN_STRATEGY" ] || STUBBORN_STRATEGY="--lua-desync=wssize_fixer:wsize=1:scale=6:cutoff=d2 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3"
 	ENGINE="$ZAPRET_DIR/zapret-reloaded"
 	[ -x "$ENGINE" ] || ENGINE="$ZAPRET_DIR/nfq2/nfqws2"
@@ -96,13 +100,18 @@ fw_add()
 {
 	[ -n "$WAN_IF" ] || { log "cannot determine WAN interface"; return 1; }
 	fw_remove
+	local pkt_out="${PKT_OUT:-8}" pkt_in="${PKT_IN:-8}"
+	if [ "$AUTO_HOSTLIST" = 1 ]; then
+		[ "$pkt_out" -lt 16 ] && pkt_out=16
+		[ "$pkt_in" -lt 16 ] && pkt_in=16
+	fi
 	ipt -N $CHAIN_OUT && ipt -N $CHAIN_IN || return 1
 	ipt -A $CHAIN_OUT -p tcp -m multiport --dports "$PORTS_TCP" \
-		-m connbytes --connbytes 1:"$PKT_OUT" --connbytes-mode packets --connbytes-dir original \
+		-m connbytes --connbytes 1:"$pkt_out" --connbytes-mode packets --connbytes-dir original \
 		-m mark ! --mark "$DESYNC_MARK"/"$DESYNC_MARK" \
 		-j NFQUEUE --queue-num "$QNUM" --queue-bypass
 	ipt -A $CHAIN_IN -p tcp -m multiport --sports "$PORTS_TCP" \
-		-m connbytes --connbytes 1:"$PKT_IN" --connbytes-mode packets --connbytes-dir reply \
+		-m connbytes --connbytes 1:"$pkt_in" --connbytes-mode packets --connbytes-dir reply \
 		-j NFQUEUE --queue-num "$QNUM" --queue-bypass
 	if [ -n "$SCOPE_IP" ]; then
 		ipt -I POSTROUTING 1 -o "$WAN_IF" -s "$SCOPE_IP" -p tcp -j $CHAIN_OUT
@@ -139,6 +148,12 @@ daemon_start()
 	[ -x "$ENGINE" ] || { log "engine binary not found under $ZAPRET_DIR"; return 1; }
 	local excl=
 	[ -s "$HOSTLIST_EXCLUDE" ] && excl="--hostlist-exclude=$HOSTLIST_EXCLUDE"
+	local auto_args=
+	if [ "$AUTO_HOSTLIST" = 1 ]; then
+		touch "$HOSTLIST_AUTO" 2>/dev/null
+		chmod 0666 "$HOSTLIST_AUTO" 2>/dev/null
+		auto_args="--hostlist-auto=$HOSTLIST_AUTO --hostlist-auto-fail-threshold=1 --hostlist-auto-fail-time=60 --hostlist-auto-retrans-threshold=2 --hostlist-auto-retrans-reset=1"
+	fi
 	local has_stubborn=0
 	if [ -s "$HOSTLIST_STUBBORN" ] && awk '!/^[[:space:]]*(#|$)/ { f=1; exit } END { exit !f }' "$HOSTLIST_STUBBORN" 2>/dev/null; then
 		has_stubborn=1
@@ -152,14 +167,14 @@ daemon_start()
 			--lua-init=@"$ZAPRET_DIR/lua/zapret-lib.lua" \
 			--lua-init=@"$ZAPRET_DIR/lua/zapret-antidpi.lua" \
 			--filter-l7=tls --hostlist="$HOSTLIST_STUBBORN" $excl $STUBBORN_STRATEGY \
-			--new $excl $STRATEGY
+			--new $excl $auto_args $STRATEGY
 	else
 		# shellcheck disable=SC2086
 		"$ENGINE" --daemon --pidfile="$PIDFILE" --uid=1:1 --chdir=/tmp \
 			--qnum="$QNUM" --fwmark="$DESYNC_MARK" \
 			--lua-init=@"$ZAPRET_DIR/lua/zapret-lib.lua" \
 			--lua-init=@"$ZAPRET_DIR/lua/zapret-antidpi.lua" \
-			$excl $STRATEGY
+			$excl $auto_args $STRATEGY
 	fi
 	local rc=$?
 	set +f

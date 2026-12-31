@@ -73,7 +73,7 @@ func detached(logPath string, env []string, name string, args ...string) (int, e
 
 const defaultStubbornStrategy = "--lua-desync=wssize_fixer:wsize=1:scale=6:cutoff=d2 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3"
 
-var configKeys = []string{"ZAPRET_DIR", "QNUM", "DESYNC_MARK", "WAN_IF", "PORTS_TCP", "BLOCK_QUIC", "PKT_OUT", "PKT_IN", "HOSTLIST_EXCLUDE", "HOSTLIST_STUBBORN", "STUBBORN_STRATEGY", "SCOPE_IP", "STRATEGY"}
+var configKeys = []string{"ZAPRET_DIR", "QNUM", "DESYNC_MARK", "WAN_IF", "PORTS_TCP", "BLOCK_QUIC", "AUTO_HOSTLIST", "HOSTLIST_AUTO", "PKT_OUT", "PKT_IN", "HOSTLIST_EXCLUDE", "HOSTLIST_STUBBORN", "STUBBORN_STRATEGY", "SCOPE_IP", "STRATEGY"}
 
 // readConfig sources the config with sh so values match what the control script sees
 func readConfig() (map[string]string, error) {
@@ -175,7 +175,7 @@ func validateSettings(v map[string]string) error {
 		switch k {
 		case "PORTS_TCP":
 			ok = rePorts.MatchString(val)
-		case "BLOCK_QUIC":
+		case "BLOCK_QUIC", "AUTO_HOSTLIST":
 			ok = val == "" || val == "0" || val == "1"
 		case "PKT_OUT", "PKT_IN":
 			ok = reInt.MatchString(val) && val != "0"
@@ -204,24 +204,26 @@ type ruleCounter struct {
 }
 
 type status struct {
-	Version          string            `json:"version"`
-	WebVersion       string            `json:"webVersion"`
-	Running          bool              `json:"running"`
-	Pid              int               `json:"pid"`
-	UptimeSec        int64             `json:"uptimeSec"`
-	RSSKB            int64             `json:"rssKB"`
-	Autostart        bool              `json:"autostart"`
-	WanIf            string            `json:"wanIf"`
-	Queue            string            `json:"queue"`
-	Rules            []ruleCounter     `json:"rules"`
-	Strategy         string            `json:"strategy"`
-	StubbornCount    int               `json:"stubbornCount"`
-	StubbornStrategy string            `json:"stubbornStrategy,omitempty"`
-	BlockQuic        bool              `json:"blockQuic"`
-	Scope            string            `json:"scope"`
-	ScanRunning      bool              `json:"scanRunning"`
-	Router           map[string]string `json:"router"`
-	Config           map[string]string `json:"config"`
+	Version           string            `json:"version"`
+	WebVersion        string            `json:"webVersion"`
+	Running           bool              `json:"running"`
+	Pid               int               `json:"pid"`
+	UptimeSec         int64             `json:"uptimeSec"`
+	RSSKB             int64             `json:"rssKB"`
+	Autostart         bool              `json:"autostart"`
+	WanIf             string            `json:"wanIf"`
+	Queue             string            `json:"queue"`
+	Rules             []ruleCounter     `json:"rules"`
+	Strategy          string            `json:"strategy"`
+	StubbornCount     int               `json:"stubbornCount"`
+	StubbornStrategy  string            `json:"stubbornStrategy,omitempty"`
+	BlockQuic         bool              `json:"blockQuic"`
+	AutoHostlist      bool              `json:"autoHostlist"`
+	AutoHostlistCount int               `json:"autoHostlistCount"`
+	Scope             string            `json:"scope"`
+	ScanRunning       bool              `json:"scanRunning"`
+	Router            map[string]string `json:"router"`
+	Config            map[string]string `json:"config"`
 }
 
 func nvram(k string) string {
@@ -237,7 +239,7 @@ func getStatus() (status, error) {
 	if err != nil {
 		return status{}, err
 	}
-	s := status{WebVersion: version, Config: c, Queue: c["QNUM"], Strategy: c["STRATEGY"], BlockQuic: c["BLOCK_QUIC"] == "1", Scope: c["SCOPE_IP"]}
+	s := status{WebVersion: version, Config: c, Queue: c["QNUM"], Strategy: c["STRATEGY"], BlockQuic: c["BLOCK_QUIC"] == "1", AutoHostlist: c["AUTO_HOSTLIST"] == "1", Scope: c["SCOPE_IP"]}
 	if b, err := os.ReadFile(p("version")); err == nil {
 		s.Version = strings.TrimSpace(string(b))
 	}
@@ -274,6 +276,18 @@ func getStatus() (status, error) {
 		s.StubbornStrategy = c["STUBBORN_STRATEGY"]
 		if s.StubbornStrategy == "" {
 			s.StubbornStrategy = defaultStubbornStrategy
+		}
+	}
+	ap := c["HOSTLIST_AUTO"]
+	if ap == "" {
+		ap = p("hosts-auto.txt")
+	}
+	if b, err := os.ReadFile(ap); err == nil {
+		for _, l := range strings.Split(strings.ReplaceAll(string(b), "\r", ""), "\n") {
+			l = strings.TrimSpace(l)
+			if l != "" && !strings.HasPrefix(l, "#") {
+				s.AutoHostlistCount++
+			}
 		}
 	}
 	s.Router = map[string]string{"model": nvram("productid"), "firmware": nvram("buildno"), "lan": nvram("lan_ipaddr")}

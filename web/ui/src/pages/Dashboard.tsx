@@ -194,6 +194,23 @@ export default function Dashboard() {
               )
             }
           />
+          <Row
+            k="Mode"
+            v={
+              s.autoHostlist ? (
+                <Chip
+                  size="small"
+                  clickable
+                  color="info"
+                  variant="outlined"
+                  label={`Autohostlist (${s.autoHostlistCount ?? 0} learned)`}
+                  onClick={() => (window.location.hash = 'settings')}
+                />
+              ) : (
+                'All traffic'
+              )
+            }
+          />
           <Row k="Scope" v={s.scope ? `only ${s.scope} (test mode)` : 'whole network'} />
           <Row
             k="Autostart"
