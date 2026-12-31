@@ -1,0 +1,112 @@
+name: Upstream Sync
+
+# Automatically syncs bol-van/zapret2 (master) every 12 hours into `master`
+# (fast-forward) and merges into `merlin-support`. Kept separate from upstream
+# build.yml so upstream merges stay conflict free.
+#
+# Note: GitHub Actions only runs `schedule` triggers from the repository's
+# default branch. Make sure the default branch is set to `merlin-support`.
+# Optional secret: UPSTREAM_SYNC_TOKEN (PAT with repo + workflow scope) to allow
+# pushing if upstream ever modifies `.github/workflows/*`.
+
+on:
+  schedule:
+    - cron: '17 */12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync from bol-van/zapret2
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Fetch and merge upstream
+        env:
+          HAS_PAT: ${{ secrets.UPSTREAM_SYNC_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git fetch origin master merlin-support
+          git remote add upstream https://github.com/bol-van/zapret2.git 2>/dev/null || true
+          git fetch upstream master
+
+          UPSTREAM_SHA=$(git rev-parse upstream/master)
+          MASTER_SHA=$(git rev-parse origin/master)
+          MERLIN_UP_TO_DATE=0
+          if git merge-base --is-ancestor upstream/master origin/merlin-support; then
+            MERLIN_UP_TO_DATE=1
+          fi
+
+          if [ "$MASTER_SHA" = "$UPSTREAM_SHA" ] && [ "$MERLIN_UP_TO_DATE" = 1 ]; then
+            echo "Already up to date with bol-van/zapret2 ($UPSTREAM_SHA)."
+            echo "### Already up to date" >> "$GITHUB_STEP_SUMMARY"
+            echo "Both \`master\` and \`merlin-support\` already contain \`${UPSTREAM_SHA:0:7}\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          COMMITS=$(git log --oneline origin/master..upstream/master || true)
+
+          if git diff --name-only origin/master..upstream/master | grep -q '^\.github/workflows/' && [ "$HAS_PAT" != "true" ]; then
+            {
+              echo "### Manual sync needed"
+              echo "Upstream changed files under \`.github/workflows/\`. GitHub's default \`GITHUB_TOKEN\` cannot push workflow changes."
+              echo ""
+              echo "Either merge locally or add a \`UPSTREAM_SYNC_TOKEN\` secret (PAT with \`repo\` + \`workflow\` scope)."
+              echo ""
+              echo "\`\`\`text"
+              echo "$COMMITS"
+              echo "\`\`\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Upstream touched .github/workflows/ and UPSTREAM_SYNC_TOKEN is not configured."
+            exit 1
+          fi
+
+          # 1. Fast-forward master to upstream/master if behind
+          if [ "$MASTER_SHA" != "$UPSTREAM_SHA" ]; then
+            git checkout -B master origin/master
+            git merge --ff-only upstream/master
+            git push origin master
+          fi
+
+          # 2. Merge master into merlin-support if behind
+          if [ "$MERLIN_UP_TO_DATE" = 0 ]; then
+            git checkout -B merlin-support origin/merlin-support
+            if ! git merge --no-edit master; then
+              git merge --abort || true
+              {
+                echo "### Merge conflict"
+                echo "Merging \`master\` into \`merlin-support\` hit a conflict and was safely aborted."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Merge conflict while merging upstream into merlin-support; aborted safely."
+              exit 1
+            fi
+            git push origin merlin-support
+          fi
+
+          {
+            echo "### Synced upstream commits"
+            echo "Target upstream SHA: \`${UPSTREAM_SHA:0:7}\`"
+            echo ""
+            if [ -n "$COMMITS" ]; then
+              echo "\`\`\`text"
+              echo "$COMMITS"
+              echo "\`\`\`"
+            else
+              echo "Merged existing \`master\` commits into \`merlin-support\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
