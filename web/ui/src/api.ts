@@ -95,6 +95,9 @@ export interface PresetResult extends Preset {
   avgMs: number
   results: ProbeResult[]
   sanity?: ProbeResult[]
+  sanityPassed?: number
+  sanityTotal?: number
+  sanityAvgMs?: number
   breaksNormal?: boolean
   advanced?: boolean
   error?: string
@@ -107,6 +110,8 @@ export interface QuickScanState {
   currentName: string
   domains: string
   baseline: ProbeResult[] | null
+  baselineSanity?: ProbeResult[]
+  baselineSanityAvgMs?: number
   results: PresetResult[] | null
   finished?: string
   error?: string

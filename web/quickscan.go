@@ -31,7 +31,7 @@ const (
 
 // Nearby CDN sites probed alongside every strategy so presets that break normal sites
 // (e.g. a decoy TTL high enough to reach Google/Cloudflare edge servers) are flagged and demoted.
-var sanityDomains = []string{"google.com", "cloudflare.com"}
+var sanityDomains = []string{"google.com", "cloudflare.com", "github.com"}
 
 type strategyPreset struct {
 	ID          string `json:"id"`
@@ -165,20 +165,25 @@ type presetResult struct {
 	AvgMs        int64         `json:"avgMs"`
 	Results      []probeResult `json:"results"`
 	Sanity       []probeResult `json:"sanity,omitempty"`
+	SanityPassed int           `json:"sanityPassed,omitempty"`
+	SanityTotal  int           `json:"sanityTotal,omitempty"`
+	SanityAvgMs  int64         `json:"sanityAvgMs,omitempty"`
 	BreaksNormal bool          `json:"breaksNormal,omitempty"`
 	Error        string        `json:"error,omitempty"`
 }
 
 type quickScanState struct {
-	Running     bool           `json:"running"`
-	Step        int            `json:"step"`
-	Total       int            `json:"total"`
-	CurrentName string         `json:"currentName"`
-	Domains     string         `json:"domains"`
-	Baseline    []probeResult  `json:"baseline"`
-	Results     []presetResult `json:"results"`
-	Finished    string         `json:"finished,omitempty"`
-	Error       string         `json:"error,omitempty"`
+	Running             bool           `json:"running"`
+	Step                int            `json:"step"`
+	Total               int            `json:"total"`
+	CurrentName         string         `json:"currentName"`
+	Domains             string         `json:"domains"`
+	Baseline            []probeResult  `json:"baseline"`
+	BaselineSanity      []probeResult  `json:"baselineSanity,omitempty"`
+	BaselineSanityAvgMs int64          `json:"baselineSanityAvgMs,omitempty"`
+	Results             []presetResult `json:"results"`
+	Finished            string         `json:"finished,omitempty"`
+	Error               string         `json:"error,omitempty"`
 }
 
 // ---------------- iptables isolation ----------------
@@ -489,6 +494,9 @@ func cloneState(st quickScanState) quickScanState {
 	if st.Baseline != nil {
 		out.Baseline = append([]probeResult(nil), st.Baseline...)
 	}
+	if st.BaselineSanity != nil {
+		out.BaselineSanity = append([]probeResult(nil), st.BaselineSanity...)
+	}
 	if st.Results != nil {
 		out.Results = append([]presetResult(nil), st.Results...)
 	}
@@ -673,8 +681,11 @@ func (q *quickScanMgr) run(ctx context.Context, zapretDir, wanIf string, testQnu
 	for _, r := range baseSanity {
 		baseSanityOK[r.Domain] = r.OK
 	}
+	_, _, baseSanityAvg := summarizeProbes(baseSanity)
 	q.mu.Lock()
 	q.state.Baseline = base
+	q.state.BaselineSanity = baseSanity
+	q.state.BaselineSanityAvgMs = baseSanityAvg
 	q.state.Step = 1
 	q.mu.Unlock()
 
@@ -712,6 +723,7 @@ func (q *quickScanMgr) run(ctx context.Context, zapretDir, wanIf string, testQnu
 			res, sanityRes := splitProbeResults(allRes, domains, sanityDomains)
 			item.Results = res
 			item.Sanity = sanityRes
+			item.SanityPassed, item.SanityTotal, item.SanityAvgMs = summarizeProbes(sanityRes)
 			item.BreaksNormal = checksBreakNormal(sanityRes, baseSanityOK)
 			item.Passed, item.Total, item.AvgMs = summarizeProbes(res)
 		}
@@ -772,6 +784,7 @@ func (q *quickScanMgr) Try(ctx context.Context, strategy string, domainsRaw stri
 	}
 	res, sanityRes := splitProbeResults(allRes, domains, sanityDomains)
 	passed, total, avgMs := summarizeProbes(res)
+	sPassed, sTotal, sAvg := summarizeProbes(sanityRes)
 	return presetResult{
 		Strategy:     strategy,
 		Passed:       passed,
@@ -779,6 +792,9 @@ func (q *quickScanMgr) Try(ctx context.Context, strategy string, domainsRaw stri
 		AvgMs:        avgMs,
 		Results:      res,
 		Sanity:       sanityRes,
+		SanityPassed: sPassed,
+		SanityTotal:  sTotal,
+		SanityAvgMs:  sAvg,
 		BreaksNormal: checksBreakNormal(sanityRes, nil),
 	}, nil
 }

@@ -37,7 +37,22 @@ function describeStrategy(raw: string): string {
   return tags.length ? `${base} (${tags.join(', ')})` : base
 }
 
-function ProbeChips({ results }: { results: ProbeResult[] }) {
+function sanitySummary(res?: PresetResult): { passed: number; total: number; avgMs: number } | null {
+  const list = res?.sanity
+  if (!res || !list?.length) return null
+  if (res.sanityTotal) {
+    return {
+      passed: res.sanityPassed ?? 0,
+      total: res.sanityTotal,
+      avgMs: res.sanityAvgMs ?? 0,
+    }
+  }
+  const ok = list.filter((r) => r.ok)
+  const avgMs = ok.length ? Math.round(ok.reduce((sum, r) => sum + r.ms, 0) / ok.length) : 0
+  return { passed: ok.length, total: list.length, avgMs }
+}
+
+function ProbeChips({ results, failColor = 'default' }: { results: ProbeResult[]; failColor?: 'default' | 'error' }) {
   return (
     <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', gap: 0.75 }} useFlexGap>
       {results.map((r) => (
@@ -45,7 +60,7 @@ function ProbeChips({ results }: { results: ProbeResult[] }) {
           <Chip
             size="small"
             icon={r.ok ? <CheckIcon /> : <ErrorIcon />}
-            color={r.ok ? 'success' : 'default'}
+            color={r.ok ? 'success' : failColor}
             variant="outlined"
             label={r.ok ? `${r.domain} · ${r.ms}ms` : `${r.domain} · ${r.error || 'blocked'}`}
           />
@@ -247,6 +262,33 @@ export default function Strategy() {
     }
   }, [advTouched, standardRows, advWorkedCount, q?.results?.length, matchedPreset?.advanced])
 
+  const blockedBaseline = q?.baseline?.filter((b) => !b.ok) || []
+  const openBaseline = q?.baseline?.filter((b) => b.ok) || []
+  const baseCdnAvg = useMemo(() => {
+    if (q?.baselineSanityAvgMs) return q.baselineSanityAvgMs
+    const ok = (q?.baselineSanity || []).filter((r) => r.ok)
+    return ok.length ? Math.round(ok.reduce((sum, r) => sum + r.ms, 0) / ok.length) : 0
+  }, [q?.baselineSanityAvgMs, q?.baselineSanity])
+
+  const renderCdnChip = (res?: PresetResult) => {
+    const s = sanitySummary(res)
+    if (!s || !res || res.error) return null
+    const delta = baseCdnAvg > 0 && s.avgMs > 0 ? s.avgMs - baseCdnAvg : 0
+    const deltaText =
+      baseCdnAvg > 0 && s.avgMs > 0 && delta !== 0
+        ? ` (${delta > 0 ? '+' : ''}${delta} ms)`
+        : ''
+    const color = res.breaksNormal
+      ? 'error'
+      : baseCdnAvg > 0 && s.avgMs - baseCdnAvg >= 150
+        ? 'warning'
+        : 'success'
+    const label = s.avgMs > 0
+      ? `CDN ${s.passed}/${s.total} · ${s.avgMs} ms${deltaText}`
+      : `CDN ${s.passed}/${s.total}`
+    return <Chip size="small" variant="outlined" color={color} label={label} />
+  }
+
   const renderPresetRow = (p: Preset & { scan?: PresetResult }) => {
     const liveRes = tryCache[p.id] || p.scan
     const isCurrent = p.strategy === current
@@ -275,6 +317,7 @@ export default function Strategy() {
                   }
                 />
               )}
+              {renderCdnChip(liveRes)}
             </Stack>
             <Typography variant="body2" color="text.secondary">
               {p.description}
@@ -328,6 +371,15 @@ export default function Strategy() {
           </Box>
         )}
 
+        {liveRes && !liveRes.error && liveRes.sanity && liveRes.sanity.length > 0 && (
+          <Stack direction="row" spacing={1} sx={{ mt: 0.75, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+            <Typography variant="caption" color="text.secondary" sx={{ minWidth: 32 }}>
+              CDN
+            </Typography>
+            <ProbeChips results={liveRes.sanity} failColor="error" />
+          </Stack>
+        )}
+
         <Collapse in={flagsOpen}>
           <Box sx={{ mt: 1 }}>
             <Mono>{p.strategy}</Mono>
@@ -336,9 +388,6 @@ export default function Strategy() {
       </ListItem>
     )
   }
-
-  const blockedBaseline = q?.baseline?.filter((b) => !b.ok) || []
-  const openBaseline = q?.baseline?.filter((b) => b.ok) || []
   const progressPct = q?.total ? Math.min(100, Math.round((q.step / q.total) * 100)) : 0
   const allOk = applyResults?.res.every((r) => r.ok)
   const anyOk = applyResults?.res.some((r) => r.ok)
@@ -432,12 +481,22 @@ export default function Strategy() {
             {blockedBaseline.length > 0 ? (
               <>
                 Without bypass: <strong>{blockedBaseline.map((b) => b.domain).join(', ')}</strong> blocked
-                {openBaseline.length > 0 && ` · ${openBaseline.map((b) => b.domain).join(', ')} already reachable`}.
+                {openBaseline.length > 0 && ` · ${openBaseline.map((b) => b.domain).join(', ')} already reachable`}
+                {baseCdnAvg > 0 && ` · CDN baseline ${baseCdnAvg} ms`}.
               </>
             ) : (
               <>
-                Without bypass: all tested sites ({openBaseline.map((b) => b.domain).join(', ')}) were already reachable directly.
+                Without bypass: all tested sites ({openBaseline.map((b) => b.domain).join(', ')}) were already reachable directly
+                {baseCdnAvg > 0 && ` · CDN baseline ${baseCdnAvg} ms`}.
               </>
+            )}
+            {q?.baselineSanity && q.baselineSanity.length > 0 && (
+              <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+                <Typography variant="caption" color="text.secondary" sx={{ minWidth: 32 }}>
+                  CDN
+                </Typography>
+                <ProbeChips results={q.baselineSanity} failColor="error" />
+              </Stack>
             )}
           </Alert>
         )}
@@ -537,7 +596,30 @@ export default function Strategy() {
               </Stack>
               {customTry && (
                 <Box sx={{ mt: 1.5 }}>
+                  <Stack direction="row" spacing={1} sx={{ mb: 1, flexWrap: 'wrap' }} useFlexGap>
+                    {!customTry.error && (
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        color={customTry.passed === customTry.total ? 'success' : customTry.passed > 0 ? 'warning' : 'default'}
+                        label={
+                          customTry.passed > 0
+                            ? `${customTry.passed}/${customTry.total} sites · ${customTry.avgMs} ms`
+                            : `0/${customTry.total} sites`
+                        }
+                      />
+                    )}
+                    {renderCdnChip(customTry)}
+                  </Stack>
                   <ProbeChips results={customTry.results} />
+                  {customTry.sanity && customTry.sanity.length > 0 && (
+                    <Stack direction="row" spacing={1} sx={{ mt: 0.75, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+                      <Typography variant="caption" color="text.secondary" sx={{ minWidth: 32 }}>
+                        CDN
+                      </Typography>
+                      <ProbeChips results={customTry.sanity} failColor="error" />
+                    </Stack>
+                  )}
                   {customTry.breaksNormal && (
                     <Alert severity="warning" sx={{ mt: 1 }}>
                       Breaks normal site(s): {(customTry.sanity || []).filter((s) => !s.ok).map((s) => s.domain).join(', ') || 'nearby CDN'} — avoid this strategy.
