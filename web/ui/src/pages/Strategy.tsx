@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, Collapse, Dialog, DialogActions,
   DialogContent, DialogTitle, LinearProgress, List, ListItem, Stack, TextField, Tooltip, Typography,
@@ -116,10 +116,15 @@ export default function Strategy() {
   const [advOpen, setAdvOpen] = useState(false)
   const [advTouched, setAdvTouched] = useState(false)
 
+  const domainsInit = useRef(false)
   useEffect(() => {
+    if (domainsInit.current) return
     const d = qs.data?.domains || deep.data?.domains
-    if (d && !domains) setDomains(d)
-  }, [qs.data?.domains, deep.data?.domains, domains])
+    if (d) {
+      domainsInit.current = true
+      setDomains(d)
+    }
+  }, [qs.data?.domains, deep.data?.domains])
 
   const current = st.data?.strategy || ''
   const matchedPreset = useMemo(
