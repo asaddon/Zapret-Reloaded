@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, Collapse, Dialog, DialogActions,
-  DialogContent, DialogTitle, LinearProgress, List, ListItem, Stack, TextField, Tooltip, Typography,
+  Alert, Box, Button, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle,
+  LinearProgress, List, ListItem, Paper, Stack, Tab, Tabs, TextField, ToggleButton,
+  ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material'
 import BoltIcon from '@mui/icons-material/BoltRounded'
 import SearchIcon from '@mui/icons-material/TravelExploreRounded'
@@ -9,11 +10,20 @@ import CancelIcon from '@mui/icons-material/CancelOutlined'
 import CheckIcon from '@mui/icons-material/CheckCircleRounded'
 import ErrorIcon from '@mui/icons-material/ErrorRounded'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMoreRounded'
+import ExpandLessIcon from '@mui/icons-material/ExpandLessRounded'
 import PlayIcon from '@mui/icons-material/PlayArrowRounded'
 import CodeIcon from '@mui/icons-material/CodeRounded'
+import AddIcon from '@mui/icons-material/AddCircleOutlineRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, Candidate, Preset, PresetResult, ProbeResult, QuickScanState, ScanState, SiteResult, Status } from '../api'
-import { LogBox, Mono, Section, toast } from '../components'
+import { LogBox, Mono, toast } from '../components'
+
+interface StubbornResp {
+  path: string
+  content: string
+  strategy: string
+  defaultStrategy: string
+}
 
 function describeStrategy(raw: string): string {
   const parts: string[] = []
@@ -81,10 +91,216 @@ function ProbeChips({ results, failColor = 'default' }: { results: ProbeResult[]
   )
 }
 
+function CdnBadge({ res, baseCdnAvg }: { res?: PresetResult; baseCdnAvg: number }) {
+  const s = sanitySummary(res)
+  if (!s || !res || res.error) return null
+  const delta = baseCdnAvg > 0 && s.avgMs > 0 ? s.avgMs - baseCdnAvg : 0
+  const deltaStr = baseCdnAvg > 0 && s.avgMs > 0 && delta !== 0 ? ` (${delta > 0 ? '+' : ''}${delta} ms)` : ''
+  const tip = `CDN check: ${s.passed}/${s.total} reachable${s.avgMs > 0 ? ` · avg ${s.avgMs} ms${deltaStr}` : ''}`
+  if (res.breaksNormal) {
+    return (
+      <Tooltip title={tip}>
+        <Chip size="small" color="error" label="Breaks CDN" />
+      </Tooltip>
+    )
+  }
+  const slow = baseCdnAvg > 0 && s.avgMs - baseCdnAvg >= 150
+  const label = slow
+    ? `CDN · ${s.avgMs} ms (+${delta} ms)`
+    : s.avgMs > 0
+      ? `CDN OK · ${s.avgMs} ms`
+      : `CDN ${s.passed}/${s.total}`
+  return (
+    <Tooltip title={tip}>
+      <Chip size="small" variant="outlined" color={slow ? 'warning' : 'success'} label={label} />
+    </Tooltip>
+  )
+}
+
+function BaselineSummary({
+  baseline,
+  baselineSanity,
+  baseCdnAvg,
+}: {
+  baseline?: ProbeResult[] | null
+  baselineSanity?: ProbeResult[]
+  baseCdnAvg: number
+}) {
+  if (!baseline?.length) return null
+  const blocked = baseline.filter((b) => !b.ok)
+  const open = baseline.filter((b) => b.ok)
+  const cdnText = baseCdnAvg > 0 ? ` · CDN baseline ${baseCdnAvg} ms` : ''
+  const cdnTip = baselineSanity?.length
+    ? baselineSanity.map((r) => `${r.domain}: ${r.ok ? `${r.ms} ms` : r.error || 'failed'}`).join(' · ')
+    : ''
+  return (
+    <Tooltip title={cdnTip} placement="bottom-start">
+      <Alert severity={blocked.length ? 'info' : 'success'} sx={{ py: 0.5 }}>
+        {blocked.length > 0 ? (
+          <>
+            Without bypass: <strong>{blocked.map((b) => b.domain).join(', ')}</strong> blocked
+            {open.length > 0 && ` · ${open.map((b) => b.domain).join(', ')} reachable`}
+            {cdnText}.
+          </>
+        ) : (
+          <>
+            Without bypass: all tested sites ({open.map((b) => b.domain).join(', ')}) reachable directly{cdnText}.
+          </>
+        )}
+      </Alert>
+    </Tooltip>
+  )
+}
+
+interface StrategyRowProps {
+  title: string
+  subtitle: string
+  strategy: string
+  liveRes?: PresetResult
+  baseCdnAvg: number
+  isBest: boolean
+  isCurrent: boolean
+  isStubborn?: boolean
+  showStubbornBadge?: boolean
+  detailsOpen: boolean
+  isTrying: boolean
+  isApplying: boolean
+  disableTest: boolean
+  disableApply: boolean
+  onToggleDetails: () => void
+  onTest: () => void
+  onApply: () => void
+}
+
+function StrategyRow({
+  title,
+  subtitle,
+  strategy,
+  liveRes,
+  baseCdnAvg,
+  isBest,
+  isCurrent,
+  isStubborn,
+  showStubbornBadge,
+  detailsOpen,
+  isTrying,
+  isApplying,
+  disableTest,
+  disableApply,
+  onToggleDetails,
+  onTest,
+  onApply,
+}: StrategyRowProps) {
+  const failedSanity = (liveRes?.sanity || []).filter((s) => !s.ok).map((s) => s.domain)
+  return (
+    <ListItem divider disableGutters sx={{ display: 'block', py: 1.5 }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 0.25 }} useFlexGap>
+            <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
+            {isBest && <Chip size="small" color="success" label="Best" />}
+            {isCurrent && <Chip size="small" color="primary" label="Active" />}
+            {showStubbornBadge && isStubborn && <Chip size="small" variant="outlined" label="Stubborn" />}
+            {liveRes && !liveRes.error && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color={liveRes.passed === liveRes.total ? 'success' : liveRes.passed > 0 ? 'warning' : 'default'}
+                label={liveRes.passed > 0 ? `${liveRes.passed}/${liveRes.total} · ${liveRes.avgMs} ms` : `0/${liveRes.total}`}
+              />
+            )}
+            <CdnBadge res={liveRes} baseCdnAvg={baseCdnAvg} />
+          </Stack>
+          <Typography variant="body2" color="text.secondary">
+            {subtitle}
+          </Typography>
+        </Box>
+
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
+          <Button
+            size="small"
+            color="inherit"
+            endIcon={detailsOpen ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+            onClick={onToggleDetails}
+          >
+            Details
+          </Button>
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<PlayIcon />}
+            disabled={disableTest}
+            onClick={onTest}
+          >
+            {isTrying ? 'Testing…' : 'Test'}
+          </Button>
+          <Button
+            size="small"
+            variant={isBest && !isCurrent ? 'contained' : 'outlined'}
+            color={liveRes?.breaksNormal ? 'warning' : 'primary'}
+            disabled={disableApply}
+            onClick={onApply}
+          >
+            {isApplying ? 'Applying…' : isCurrent ? 'Active' : 'Apply'}
+          </Button>
+        </Stack>
+      </Stack>
+
+      {liveRes?.breaksNormal && (
+        <Alert severity="warning" sx={{ mt: 1, py: 0.25 }}>
+          Breaks normal site(s): {failedSanity.join(', ') || 'nearby CDN'} — avoid this strategy.
+        </Alert>
+      )}
+
+      {liveRes?.error && (
+        <Alert severity="error" sx={{ mt: 1, py: 0.25 }}>
+          {liveRes.error}
+        </Alert>
+      )}
+
+      <Collapse in={detailsOpen}>
+        <Box
+          sx={{
+            mt: 1.25,
+            p: 1.5,
+            borderRadius: 1.5,
+            bgcolor: 'action.hover',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 1.25,
+          }}
+        >
+          {liveRes && !liveRes.error && liveRes.results?.length > 0 && (
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+              <Typography variant="caption" color="text.secondary" sx={{ minWidth: 44 }}>
+                Sites
+              </Typography>
+              <ProbeChips results={liveRes.results} />
+            </Stack>
+          )}
+          {liveRes && !liveRes.error && liveRes.sanity && liveRes.sanity.length > 0 && (
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+              <Typography variant="caption" color="text.secondary" sx={{ minWidth: 44 }}>
+                CDN
+              </Typography>
+              <ProbeChips results={liveRes.sanity} failColor="error" />
+            </Stack>
+          )}
+          <Mono>{strategy}</Mono>
+        </Box>
+      </Collapse>
+    </ListItem>
+  )
+}
+
+type SubTab = 'quick' | 'deep' | 'custom'
+type PresetFilter = 'standard' | 'stubborn' | 'all'
+
 export default function Strategy() {
   const qc = useQueryClient()
   const st = useQuery({ queryKey: ['status'], queryFn: () => api<Status>('/status') })
   const presets = useQuery({ queryKey: ['presets'], queryFn: () => api<Preset[]>('/presets'), staleTime: Infinity })
+  const stubborn = useQuery({ queryKey: ['stubborn'], queryFn: () => api<StubbornResp>('/stubborn') })
   const qs = useQuery({
     queryKey: ['quickscan'],
     queryFn: () => api<QuickScanState>('/quickscan'),
@@ -101,22 +317,26 @@ export default function Strategy() {
     refetchInterval: (q) => (q.state.data?.running ? 1500 : false),
   })
 
+  const [subTab, setSubTab] = useState<SubTab>('quick')
+  const tabInit = useRef(false)
+  const [filter, setFilter] = useState<PresetFilter>('standard')
+  const [filterTouched, setFilterTouched] = useState(false)
+
   const [domains, setDomains] = useState('')
+  const domainsInit = useRef(false)
   const [showCurrentFlags, setShowCurrentFlags] = useState(false)
-  const [openFlags, setOpenFlags] = useState<Record<string, boolean>>({})
+  const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({})
   const [tryingKey, setTryingKey] = useState<string | null>(null)
   const [tryCache, setTryCache] = useState<Record<string, PresetResult>>({})
   const [applying, setApplying] = useState<string | null>(null)
   const [applyResults, setApplyResults] = useState<{ res: SiteResult[] } | null>(null)
+  const [addingStubborn, setAddingStubborn] = useState(false)
 
   const [custom, setCustom] = useState('')
   const [customTry, setCustomTry] = useState<PresetResult | null>(null)
   const [confirmDeep, setConfirmDeep] = useState(false)
   const [showDeepLog, setShowDeepLog] = useState(false)
-  const [advOpen, setAdvOpen] = useState(false)
-  const [advTouched, setAdvTouched] = useState(false)
 
-  const domainsInit = useRef(false)
   useEffect(() => {
     if (domainsInit.current) return
     const d = qs.data?.domains || deep.data?.domains
@@ -126,11 +346,135 @@ export default function Strategy() {
     }
   }, [qs.data?.domains, deep.data?.domains])
 
+  useEffect(() => {
+    if (tabInit.current || !deep.data) return
+    tabInit.current = true
+    if (deep.data.running) setSubTab('deep')
+  }, [deep.data])
+
   const current = st.data?.strategy || ''
   const matchedPreset = useMemo(
     () => presets.data?.find((p) => p.strategy === current) || null,
     [presets.data, current],
   )
+
+  const q = qs.data
+  const ds = deep.data
+  const db = bench.data
+  const scanBusy = !!q?.running || !!db?.running || !!tryingKey
+
+  const presetRows: Array<Preset & { scan?: PresetResult }> = useMemo(() => {
+    const presetMeta = new Map<string, Preset>()
+    presets.data?.forEach((p) => presetMeta.set(p.id, p))
+    const byId = new Map<string, PresetResult>()
+    q?.results?.forEach((r) => byId.set(r.id, r))
+    if (q?.results?.length) {
+      const ranked = q.results.map((r) => ({
+        id: r.id,
+        name: r.name,
+        description: r.description,
+        strategy: r.strategy,
+        advanced: r.advanced ?? presetMeta.get(r.id)?.advanced,
+        scan: r,
+      }))
+      const rest = (presets.data || []).filter((p) => !byId.has(p.id)).map((p) => ({ ...p, scan: undefined }))
+      return [...ranked, ...rest]
+    }
+    return (presets.data || []).map((p) => ({ ...p, scan: undefined }))
+  }, [q?.results, presets.data])
+
+  const standardRows = useMemo(() => presetRows.filter((p) => !p.advanced), [presetRows])
+  const stubbornRows = useMemo(() => presetRows.filter((p) => !!p.advanced), [presetRows])
+
+  const stdAllPassed = useMemo(
+    () => standardRows.some((p) => p.scan && !p.scan.breaksNormal && p.scan.total > 0 && p.scan.passed === p.scan.total),
+    [standardRows],
+  )
+  const stubbornWorkedCount = useMemo(
+    () => stubbornRows.filter((p) => p.scan && p.scan.passed > 0 && !p.scan.breaksNormal).length,
+    [stubbornRows],
+  )
+
+  useEffect(() => {
+    if (filterTouched) return
+    const activeIsStubborn = !!matchedPreset?.advanced
+    if ((q?.results?.length && !stdAllPassed && stubbornWorkedCount > 0) || activeIsStubborn) {
+      setFilter('stubborn')
+    }
+  }, [filterTouched, q?.results?.length, stdAllPassed, stubbornWorkedCount, matchedPreset?.advanced])
+
+  const visiblePresets = useMemo(() => {
+    if (filter === 'standard') return standardRows
+    if (filter === 'stubborn') return stubbornRows
+    return presetRows
+  }, [filter, standardRows, stubbornRows, presetRows])
+
+  const bestPresetId = useMemo(() => {
+    const topStd = standardRows.find((p) => p.scan && p.scan.passed > 0 && !p.scan.breaksNormal)?.scan
+    const topAdv = stubbornRows.find((p) => p.scan && p.scan.passed > 0 && !p.scan.breaksNormal)?.scan
+    if (topStd && (!topAdv || topAdv.passed <= topStd.passed)) return topStd.id
+    return topAdv?.id ?? null
+  }, [standardRows, stubbornRows])
+
+  const baseCdnAvg = useMemo(() => {
+    if (q?.baselineSanityAvgMs) return q.baselineSanityAvgMs
+    const ok = (q?.baselineSanity || []).filter((r) => r.ok)
+    return ok.length ? Math.round(ok.reduce((sum, r) => sum + r.ms, 0) / ok.length) : 0
+  }, [q?.baselineSanityAvgMs, q?.baselineSanity])
+
+  const deepBaseCdnAvg = useMemo(() => {
+    if (db?.baselineSanityAvgMs) return db.baselineSanityAvgMs
+    const ok = (db?.baselineSanity || []).filter((r) => r.ok)
+    return ok.length ? Math.round(ok.reduce((sum, r) => sum + r.ms, 0) / ok.length) : 0
+  }, [db?.baselineSanityAvgMs, db?.baselineSanity])
+
+  const deepRows = useMemo(() => {
+    const cands = ds?.candidates || []
+    const byStrat = new Map<string, PresetResult>()
+    db?.results?.forEach((r) => byStrat.set(r.strategy, r))
+    const rows = cands.map((c: Candidate, origIdx: number) => {
+      const key = `deep-${origIdx}`
+      const benchRes = byStrat.get(c.strategy)
+      const liveRes = tryCache[key] || benchRes
+      return { c, origIdx, key, benchRes, liveRes }
+    })
+    if (db?.results?.length) {
+      rows.sort((a, b) => {
+        const ab = a.benchRes
+        const bb = b.benchRes
+        if (!!ab !== !!bb) return ab ? -1 : 1
+        if (ab && bb) {
+          if (!!ab.breaksNormal !== !!bb.breaksNormal) return ab.breaksNormal ? 1 : -1
+          if (ab.passed !== bb.passed) return bb.passed - ab.passed
+          if (ab.passed > 0 && ab.avgMs !== bb.avgMs) return ab.avgMs - bb.avgMs
+        }
+        return a.origIdx - b.origIdx
+      })
+    }
+    return rows
+  }, [ds?.candidates, db?.results, tryCache])
+
+  const bestDeepKey = useMemo(() => {
+    const winner = deepRows.find((r) => r.benchRes && !r.benchRes.error && r.benchRes.passed > 0 && !r.benchRes.breaksNormal)
+    return winner?.key ?? null
+  }, [deepRows])
+
+  const blockedBaseline = q?.baseline?.filter((b) => !b.ok) || []
+  const existingStubbornSet = useMemo(() => {
+    const set = new Set<string>()
+    ;(stubborn.data?.content || '')
+      .split('\n')
+      .map((l) => l.trim().toLowerCase())
+      .filter((l) => l && !l.startsWith('#'))
+      .forEach((l) => set.add(l))
+    return set
+  }, [stubborn.data?.content])
+  const missingStubborn = useMemo(
+    () => blockedBaseline.map((b) => b.domain).filter((d) => !existingStubbornSet.has(d.toLowerCase())),
+    [blockedBaseline, existingStubbornSet],
+  )
+  const showStubbornShortcut =
+    !q?.running && !!q?.results?.length && blockedBaseline.length > 0 && !stdAllPassed && stubbornWorkedCount > 0
 
   const startQuickScan = async () => {
     try {
@@ -204,6 +548,27 @@ export default function Strategy() {
     qc.invalidateQueries({ queryKey: ['status'] })
   }
 
+  const addBlockedToStubborn = async () => {
+    if (!missingStubborn.length) return
+    setAddingStubborn(true)
+    try {
+      const existing = (stubborn.data?.content || '').trimEnd()
+      const merged = existing ? `${existing}\n${missingStubborn.join('\n')}` : missingStubborn.join('\n')
+      await api('/stubborn', 'PUT', {
+        content: merged,
+        strategy: stubborn.data?.strategy || stubborn.data?.defaultStrategy || '',
+        restart: true,
+      })
+      toast(`Added ${missingStubborn.join(', ')} to Stubborn sites`)
+      qc.invalidateQueries({ queryKey: ['stubborn'] })
+      qc.invalidateQueries({ queryKey: ['status'] })
+    } catch (e: any) {
+      toast(e.message, 'error')
+    } finally {
+      setAddingStubborn(false)
+    }
+  }
+
   const startDeepScan = async () => {
     setConfirmDeep(false)
     try {
@@ -245,480 +610,221 @@ export default function Strategy() {
     setTimeout(() => qc.invalidateQueries({ queryKey: ['deepbench'] }), 800)
   }
 
-  const q = qs.data
-  const ds = deep.data
-  const db = bench.data
-  const scanBusy = !!q?.running || !!db?.running || !!tryingKey
+  const toggleDetails = (key: string) => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))
 
-  // Build displayed preset rows: ranked scan results if available, plus any presets not yet tested while running
-  const presetRows: Array<Preset & { scan?: PresetResult }> = useMemo(() => {
-    const presetMeta = new Map<string, Preset>()
-    presets.data?.forEach((p) => presetMeta.set(p.id, p))
-    const byId = new Map<string, PresetResult>()
-    q?.results?.forEach((r) => byId.set(r.id, r))
-    if (q?.results?.length) {
-      const ranked = q.results.map((r) => ({
-        id: r.id,
-        name: r.name,
-        description: r.description,
-        strategy: r.strategy,
-        advanced: r.advanced ?? presetMeta.get(r.id)?.advanced,
-        scan: r,
-      }))
-      const rest = (presets.data || []).filter((p) => !byId.has(p.id)).map((p) => ({ ...p, scan: undefined }))
-      return [...ranked, ...rest]
-    }
-    return (presets.data || []).map((p) => ({ ...p, scan: undefined }))
-  }, [q?.results, presets.data])
-
-  const standardRows = useMemo(() => presetRows.filter((p) => !p.advanced), [presetRows])
-  const advancedRows = useMemo(() => presetRows.filter((p) => !!p.advanced), [presetRows])
-
-  const bestPresetId = useMemo(() => {
-    const topStd = standardRows.find((p) => p.scan && p.scan.passed > 0 && !p.scan.breaksNormal)?.scan
-    const topAdv = advancedRows.find((p) => p.scan && p.scan.passed > 0 && !p.scan.breaksNormal)?.scan
-    if (topStd && (!topAdv || topAdv.passed <= topStd.passed)) {
-      return topStd.id
-    }
-    if (topAdv) {
-      return topAdv.id
-    }
-    return null
-  }, [standardRows, advancedRows])
-
-  const advWorkedCount = useMemo(
-    () => advancedRows.filter((p) => p.scan && p.scan.passed > 0 && !p.scan.breaksNormal).length,
-    [advancedRows],
-  )
-  const advHasResults = useMemo(() => advancedRows.some((p) => !!p.scan), [advancedRows])
-
-  useEffect(() => {
-    if (advTouched) return
-    const stdAllPassed = standardRows.some(
-      (p) => p.scan && !p.scan.breaksNormal && p.scan.total > 0 && p.scan.passed === p.scan.total,
-    )
-    const advAnyPassed = advWorkedCount > 0
-    const activeIsAdvanced = !!matchedPreset?.advanced
-    if ((q?.results?.length && !stdAllPassed && advAnyPassed) || activeIsAdvanced) {
-      setAdvOpen(true)
-    }
-  }, [advTouched, standardRows, advWorkedCount, q?.results?.length, matchedPreset?.advanced])
-
-  const blockedBaseline = q?.baseline?.filter((b) => !b.ok) || []
-  const openBaseline = q?.baseline?.filter((b) => b.ok) || []
-  const baseCdnAvg = useMemo(() => {
-    if (q?.baselineSanityAvgMs) return q.baselineSanityAvgMs
-    const ok = (q?.baselineSanity || []).filter((r) => r.ok)
-    return ok.length ? Math.round(ok.reduce((sum, r) => sum + r.ms, 0) / ok.length) : 0
-  }, [q?.baselineSanityAvgMs, q?.baselineSanity])
-
-  const deepBaseCdnAvg = useMemo(() => {
-    if (db?.baselineSanityAvgMs) return db.baselineSanityAvgMs
-    const ok = (db?.baselineSanity || []).filter((r) => r.ok)
-    return ok.length ? Math.round(ok.reduce((sum, r) => sum + r.ms, 0) / ok.length) : 0
-  }, [db?.baselineSanityAvgMs, db?.baselineSanity])
-
-  const deepProgressPct = db?.total ? Math.min(100, Math.round((db.step / db.total) * 100)) : 0
-  const deepBlockedBaseline = db?.baseline?.filter((b) => !b.ok) || []
-  const deepOpenBaseline = db?.baseline?.filter((b) => b.ok) || []
-
-  const deepRows = useMemo(() => {
-    const cands = ds?.candidates || []
-    const byStrat = new Map<string, PresetResult>()
-    db?.results?.forEach((r) => byStrat.set(r.strategy, r))
-    const rows = cands.map((c: Candidate, origIdx: number) => {
-      const key = `deep-${origIdx}`
-      const benchRes = byStrat.get(c.strategy)
-      const liveRes = tryCache[key] || benchRes
-      return { c, origIdx, key, benchRes, liveRes }
-    })
-    if (db?.results?.length) {
-      rows.sort((a, b) => {
-        const ab = a.benchRes
-        const bb = b.benchRes
-        if (!!ab !== !!bb) return ab ? -1 : 1
-        if (ab && bb) {
-          if (!!ab.breaksNormal !== !!bb.breaksNormal) return ab.breaksNormal ? 1 : -1
-          if (ab.passed !== bb.passed) return bb.passed - ab.passed
-          if (ab.passed > 0 && ab.avgMs !== bb.avgMs) return ab.avgMs - bb.avgMs
-        }
-        return a.origIdx - b.origIdx
-      })
-    }
-    return rows
-  }, [ds?.candidates, db?.results, tryCache])
-
-  const bestDeepKey = useMemo(() => {
-    const winner = deepRows.find((r) => r.benchRes && !r.benchRes.error && r.benchRes.passed > 0 && !r.benchRes.breaksNormal)
-    return winner?.key ?? null
-  }, [deepRows])
-
-  const renderCdnChip = (res?: PresetResult, refBaseCdnAvg = baseCdnAvg) => {
-    const s = sanitySummary(res)
-    if (!s || !res || res.error) return null
-    const delta = refBaseCdnAvg > 0 && s.avgMs > 0 ? s.avgMs - refBaseCdnAvg : 0
-    const deltaText =
-      refBaseCdnAvg > 0 && s.avgMs > 0 && delta !== 0
-        ? ` (${delta > 0 ? '+' : ''}${delta} ms)`
-        : ''
-    const color = res.breaksNormal
-      ? 'error'
-      : refBaseCdnAvg > 0 && s.avgMs - refBaseCdnAvg >= 150
-        ? 'warning'
-        : 'success'
-    const label = s.avgMs > 0
-      ? `CDN ${s.passed}/${s.total} · ${s.avgMs} ms${deltaText}`
-      : `CDN ${s.passed}/${s.total}`
-    return <Chip size="small" variant="outlined" color={color} label={label} />
-  }
-
-  const renderPresetRow = (p: Preset & { scan?: PresetResult }) => {
-    const liveRes = tryCache[p.id] || p.scan
-    const isCurrent = p.strategy === current
-    const isBest = p.id === bestPresetId && !!p.scan && p.scan.passed > 0 && !p.scan.breaksNormal
-    const failedSanity = (liveRes?.sanity || []).filter((s) => !s.ok).map((s) => s.domain)
-    const flagsOpen = !!openFlags[p.id]
-    const isTrying = tryingKey === p.id
-    return (
-      <ListItem key={p.id} divider disableGutters sx={{ display: 'block', py: 1.75 }}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 0.25 }} useFlexGap>
-              <Typography sx={{ fontWeight: 600 }}>{p.name}</Typography>
-              {isBest && <Chip size="small" color="success" label="Best" />}
-              {isCurrent && <Chip size="small" color="primary" label="Active" />}
-              {liveRes?.breaksNormal && <Chip size="small" color="error" label="Breaks normal sites" />}
-              {liveRes && !liveRes.error && (
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  color={liveRes.passed === liveRes.total ? 'success' : liveRes.passed > 0 ? 'warning' : 'default'}
-                  label={
-                    liveRes.passed > 0
-                      ? `${liveRes.passed}/${liveRes.total} sites · ${liveRes.avgMs} ms`
-                      : `0/${liveRes.total} sites`
-                  }
-                />
-              )}
-              {renderCdnChip(liveRes)}
-            </Stack>
-            <Typography variant="body2" color="text.secondary">
-              {p.description}
-            </Typography>
-          </Box>
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
-            <Button
-              size="small"
-              variant="text"
-              color="inherit"
-              onClick={() => setOpenFlags((prev) => ({ ...prev, [p.id]: !prev[p.id] }))}
-            >
-              {flagsOpen ? 'Hide flags' : 'Flags'}
-            </Button>
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<PlayIcon />}
-              disabled={scanBusy || !!ds?.running || !domains.trim()}
-              onClick={() => tryOne(p.id, p.strategy)}
-            >
-              {isTrying ? 'Testing…' : 'Test'}
-            </Button>
-            <Button
-              size="small"
-              variant={isBest && !isCurrent ? 'contained' : 'outlined'}
-              color={liveRes?.breaksNormal ? 'warning' : 'primary'}
-              disabled={isCurrent || !!applying || !!ds?.running}
-              onClick={() => apply(p.strategy)}
-            >
-              {applying === p.strategy ? 'Applying…' : isCurrent ? 'Active' : 'Apply'}
-            </Button>
-          </Stack>
-        </Stack>
-
-        {liveRes?.breaksNormal && (
-          <Alert severity="warning" sx={{ mt: 1 }}>
-            Breaks normal site(s): {failedSanity.join(', ') || 'nearby CDN'} — avoid this strategy.
-          </Alert>
-        )}
-
-        {liveRes?.error && (
-          <Alert severity="error" sx={{ mt: 1 }}>
-            {liveRes.error}
-          </Alert>
-        )}
-
-        {liveRes && !liveRes.error && liveRes.results?.length > 0 && (
-          <Box sx={{ mt: 1 }}>
-            <ProbeChips results={liveRes.results} />
-          </Box>
-        )}
-
-        {liveRes && !liveRes.error && liveRes.sanity && liveRes.sanity.length > 0 && (
-          <Stack direction="row" spacing={1} sx={{ mt: 0.75, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
-            <Typography variant="caption" color="text.secondary" sx={{ minWidth: 32 }}>
-              CDN
-            </Typography>
-            <ProbeChips results={liveRes.sanity} failColor="error" />
-          </Stack>
-        )}
-
-        <Collapse in={flagsOpen}>
-          <Box sx={{ mt: 1 }}>
-            <Mono>{p.strategy}</Mono>
-          </Box>
-        </Collapse>
-      </ListItem>
-    )
-  }
   const progressPct = q?.total ? Math.min(100, Math.round((q.step / q.total) * 100)) : 0
+  const deepProgressPct = db?.total ? Math.min(100, Math.round((db.step / db.total) * 100)) : 0
   const allOk = applyResults?.res.every((r) => r.ok)
   const anyOk = applyResults?.res.some((r) => r.ok)
+  const stubbornCount = st.data?.stubbornCount ?? 0
+  const deepLabel = ds?.running || db?.running
+    ? 'Deep Scan · Running'
+    : ds?.candidates?.length
+      ? `Deep Scan (${ds.candidates.length})`
+      : 'Deep Scan'
 
   return (
-    <Stack spacing={3}>
-      {/* Active Strategy */}
-      <Section
-        title="Current strategy"
-        subtitle={matchedPreset ? matchedPreset.description : 'Using a custom strategy'}
-        action={
-          <Button size="small" startIcon={<CodeIcon />} onClick={() => setShowCurrentFlags((v) => !v)}>
-            {showCurrentFlags ? 'Hide flags' : 'Technical flags'}
+    <Stack spacing={2.5}>
+      {/* Compact active strategy header */}
+      <Paper variant="outlined" sx={{ p: 2.5 }}>
+        <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.4 }}>
+              Active strategy
+            </Typography>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', mt: 0.25 }} useFlexGap>
+              <Typography variant="h6" sx={{ fontWeight: 600 }}>
+                {matchedPreset ? matchedPreset.name : 'Custom strategy'}
+              </Typography>
+              <Chip size="small" color="primary" label="Active" />
+              {stubbornCount > 0 && (
+                <Chip
+                  size="small"
+                  color="info"
+                  variant="outlined"
+                  clickable
+                  label={`+ ${stubbornCount} stubborn ${stubbornCount === 1 ? 'site' : 'sites'}`}
+                  onClick={() => (window.location.hash = 'settings')}
+                />
+              )}
+            </Stack>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+              {matchedPreset ? matchedPreset.description : describeStrategy(current)}
+            </Typography>
+          </Box>
+          <Button
+            size="small"
+            color="inherit"
+            startIcon={<CodeIcon />}
+            onClick={() => setShowCurrentFlags((v) => !v)}
+            sx={{ flexShrink: 0 }}
+          >
+            {showCurrentFlags ? 'Hide flags' : 'Flags'}
           </Button>
-        }
-      >
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
-          <Typography variant="h6" sx={{ fontWeight: 600 }}>
-            {matchedPreset ? matchedPreset.name : 'Custom strategy'}
-          </Typography>
-          <Chip size="small" color="primary" label="Active" />
         </Stack>
         <Collapse in={showCurrentFlags}>
           <Box sx={{ mt: 1.5 }}>
             <Mono>{current || '…'}</Mono>
           </Box>
         </Collapse>
-      </Section>
+      </Paper>
 
-      {/* Zero-Disruption Quick Strategy Finder */}
-      <Section
-        title="Quick strategy finder"
-        subtitle="Tests common strategies in isolation (~30 seconds) without interrupting your active bypass."
-        action={<Chip size="small" color="success" variant="outlined" label="Zero disruption" />}
-      >
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
+      {/* Shared workspace card */}
+      <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
+        <Box sx={{ px: 2.5, pt: 2.5, pb: 1.5 }}>
           <TextField
             label="Sites to test (space separated)"
             value={domains}
             onChange={(e) => setDomains(e.target.value)}
             fullWidth
             size="small"
-            disabled={!!q?.running}
+            disabled={!!q?.running || !!ds?.running || !!db?.running}
             placeholder="pornhub.com example.com"
           />
-          {q?.running ? (
-            <Button
-              variant="outlined"
-              color="error"
-              startIcon={<CancelIcon />}
-              onClick={cancelQuickScan}
-              sx={{ whiteSpace: 'nowrap', px: 3 }}
-            >
-              Cancel
-            </Button>
-          ) : (
-            <Button
-              variant="contained"
-              startIcon={<BoltIcon />}
-              onClick={startQuickScan}
-              disabled={!domains.trim() || scanBusy || !!ds?.running}
-              sx={{ whiteSpace: 'nowrap', px: 3 }}
-            >
-              Quick Scan
-            </Button>
-          )}
-        </Stack>
+        </Box>
 
-        {q?.running && (
-          <Box sx={{ mb: 2 }}>
-            <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 0.75 }}>
-              <Typography variant="body2" color="text.secondary">
-                {q.currentName || 'Preparing isolated test…'}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                {Math.min(q.step + 1, q.total)} / {q.total}
-              </Typography>
-            </Stack>
-            <LinearProgress variant="determinate" value={progressPct} />
-          </Box>
-        )}
+        <Tabs
+          value={subTab}
+          onChange={(_, v: SubTab) => setSubTab(v)}
+          sx={{ px: 2.5, borderBottom: 1, borderColor: 'divider' }}
+        >
+          <Tab value="quick" label="Quick Finder" sx={{ minHeight: 46 }} />
+          <Tab value="deep" label={deepLabel} sx={{ minHeight: 46 }} />
+          <Tab value="custom" label="Custom" sx={{ minHeight: 46 }} />
+        </Tabs>
 
-        {q?.error && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {q.error}
-          </Alert>
-        )}
-
-        {!!q?.baseline?.length && (
-          <Alert severity={blockedBaseline.length ? 'info' : 'success'} sx={{ mb: 2 }}>
-            {blockedBaseline.length > 0 ? (
-              <>
-                Without bypass: <strong>{blockedBaseline.map((b) => b.domain).join(', ')}</strong> blocked
-                {openBaseline.length > 0 && ` · ${openBaseline.map((b) => b.domain).join(', ')} already reachable`}
-                {baseCdnAvg > 0 && ` · CDN baseline ${baseCdnAvg} ms`}.
-              </>
-            ) : (
-              <>
-                Without bypass: all tested sites ({openBaseline.map((b) => b.domain).join(', ')}) were already reachable directly
-                {baseCdnAvg > 0 && ` · CDN baseline ${baseCdnAvg} ms`}.
-              </>
-            )}
-            {q?.baselineSanity && q.baselineSanity.length > 0 && (
-              <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
-                <Typography variant="caption" color="text.secondary" sx={{ minWidth: 32 }}>
-                  CDN
-                </Typography>
-                <ProbeChips results={q.baselineSanity} failColor="error" />
-              </Stack>
-            )}
-          </Alert>
-        )}
-
-        {q?.finished && !q.running && (
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
-            Last quick scan: {new Date(q.finished).toLocaleString()} · {q.domains}
-          </Typography>
-        )}
-
-        <List disablePadding>
-          {standardRows.map(renderPresetRow)}
-        </List>
-
-        {advancedRows.length > 0 && (
-          <Accordion
-            variant="outlined"
-            expanded={advOpen}
-            onChange={(_, o) => {
-              setAdvTouched(true)
-              setAdvOpen(o)
-            }}
-            sx={{ mt: 2, borderRadius: 2, '&:before': { display: 'none' } }}
-          >
-            <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' }, flex: 1, pr: 1 }} useFlexGap>
-                <Box sx={{ flex: 1 }}>
-                  <Typography sx={{ fontWeight: 600 }}>Stubborn-site strategies (Advanced)</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Window-shrink and SYN-data presets for strict TLS 1.2 / stateful DPI (may add handshake latency or be rejected by some servers)
-                  </Typography>
-                </Box>
-                {advHasResults && (
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    color={advWorkedCount > 0 ? 'success' : 'default'}
-                    label={`${advWorkedCount}/${advancedRows.length} worked`}
-                  />
-                )}
-              </Stack>
-            </AccordionSummary>
-            <AccordionDetails sx={{ pt: 0 }}>
-              <List disablePadding>
-                {advancedRows.map(renderPresetRow)}
-              </List>
-            </AccordionDetails>
-          </Accordion>
-        )}
-        {(applying || tryingKey) && <LinearProgress sx={{ mt: 2 }} />}
-      </Section>
-
-      {/* Advanced: Custom strategy + Deep Scan */}
-      <Accordion variant="outlined" defaultExpanded={!!ds?.running} sx={{ borderRadius: 2, '&:before': { display: 'none' } }}>
-        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-          <Box>
-            <Typography sx={{ fontWeight: 600 }}>Advanced</Typography>
-            <Typography variant="body2" color="text.secondary">
-              Custom desync flags and exhaustive Deep Scan for stubborn sites
-            </Typography>
-          </Box>
-        </AccordionSummary>
-        <AccordionDetails>
-          <Stack spacing={3}>
-            <Box>
-              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 0.5 }}>
-                Custom strategy
-              </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                Test your own flags against the sites above without affecting the running bypass.
-              </Typography>
-              <TextField
-                multiline
-                minRows={2}
-                fullWidth
-                value={custom}
-                onChange={(e) => setCustom(e.target.value)}
-                placeholder="--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5"
-                slotProps={{ input: { sx: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 13 } } }}
-              />
-              <Stack direction="row" spacing={1.5} sx={{ mt: 1.5, flexWrap: 'wrap' }} useFlexGap>
-                <Button
-                  variant="outlined"
-                  startIcon={<PlayIcon />}
-                  disabled={!custom.trim() || scanBusy || !!ds?.running || !domains.trim()}
-                  onClick={() => tryOne('__custom__', custom.trim())}
+        <Box sx={{ p: 2.5 }}>
+          {/* TAB 1: Quick Finder */}
+          {subTab === 'quick' && (
+            <Stack spacing={2}>
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                spacing={1.5}
+                sx={{ alignItems: { sm: 'center' }, justifyContent: 'space-between' }}
+              >
+                <ToggleButtonGroup
+                  size="small"
+                  exclusive
+                  value={filter}
+                  onChange={(_, v: PresetFilter | null) => {
+                    if (!v) return
+                    setFilterTouched(true)
+                    setFilter(v)
+                  }}
                 >
-                  {tryingKey === '__custom__' ? 'Testing…' : 'Test (no disruption)'}
-                </Button>
-                <Button
-                  variant="contained"
-                  disabled={!custom.trim() || !!applying || !!ds?.running}
-                  onClick={() => apply(custom.trim())}
-                >
-                  Apply
-                </Button>
+                  <ToggleButton value="standard">Standard ({standardRows.length})</ToggleButton>
+                  <ToggleButton value="stubborn">
+                    Stubborn ({stubbornRows.length})
+                  </ToggleButton>
+                  <ToggleButton value="all">All ({presetRows.length})</ToggleButton>
+                </ToggleButtonGroup>
+
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                  <Chip size="small" color="success" variant="outlined" label="Zero disruption" />
+                  {q?.running ? (
+                    <Button variant="outlined" color="error" startIcon={<CancelIcon />} onClick={cancelQuickScan}>
+                      Cancel
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="contained"
+                      startIcon={<BoltIcon />}
+                      onClick={startQuickScan}
+                      disabled={!domains.trim() || scanBusy || !!ds?.running}
+                    >
+                      Quick Scan
+                    </Button>
+                  )}
+                </Stack>
               </Stack>
-              {customTry && (
-                <Box sx={{ mt: 1.5 }}>
-                  <Stack direction="row" spacing={1} sx={{ mb: 1, flexWrap: 'wrap' }} useFlexGap>
-                    {!customTry.error && (
-                      <Chip
-                        size="small"
-                        variant="outlined"
-                        color={customTry.passed === customTry.total ? 'success' : customTry.passed > 0 ? 'warning' : 'default'}
-                        label={
-                          customTry.passed > 0
-                            ? `${customTry.passed}/${customTry.total} sites · ${customTry.avgMs} ms`
-                            : `0/${customTry.total} sites`
-                        }
-                      />
-                    )}
-                    {renderCdnChip(customTry)}
+
+              {q?.running && (
+                <Box>
+                  <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 0.75 }}>
+                    <Typography variant="body2" color="text.secondary">
+                      {q.currentName || 'Preparing isolated test…'}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {Math.min(q.step + 1, q.total)} / {q.total}
+                    </Typography>
                   </Stack>
-                  <ProbeChips results={customTry.results} />
-                  {customTry.sanity && customTry.sanity.length > 0 && (
-                    <Stack direction="row" spacing={1} sx={{ mt: 0.75, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
-                      <Typography variant="caption" color="text.secondary" sx={{ minWidth: 32 }}>
-                        CDN
-                      </Typography>
-                      <ProbeChips results={customTry.sanity} failColor="error" />
-                    </Stack>
-                  )}
-                  {customTry.breaksNormal && (
-                    <Alert severity="warning" sx={{ mt: 1 }}>
-                      Breaks normal site(s): {(customTry.sanity || []).filter((s) => !s.ok).map((s) => s.domain).join(', ') || 'nearby CDN'} — avoid this strategy.
-                    </Alert>
-                  )}
+                  <LinearProgress variant="determinate" value={progressPct} />
                 </Box>
               )}
-            </Box>
 
-            <Box sx={{ pt: 2, borderTop: 1, borderColor: 'divider' }}>
-              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 0.5 }}>
-                Deep Scan (blockcheck2)
+              {q?.error && <Alert severity="error">{q.error}</Alert>}
+
+              <BaselineSummary
+                baseline={q?.baseline}
+                baselineSanity={q?.baselineSanity}
+                baseCdnAvg={baseCdnAvg}
+              />
+
+              {showStubbornShortcut && (
+                <Alert
+                  severity="info"
+                  action={
+                    <Button
+                      color="inherit"
+                      size="small"
+                      startIcon={<AddIcon />}
+                      disabled={addingStubborn || missingStubborn.length === 0}
+                      onClick={addBlockedToStubborn}
+                    >
+                      {missingStubborn.length === 0 ? 'In Stubborn sites' : 'Add to Stubborn sites'}
+                    </Button>
+                  }
+                >
+                  Only stubborn presets unblocked <strong>{blockedBaseline.map((b) => b.domain).join(', ')}</strong>. Keep your fast main strategy and route just {blockedBaseline.length === 1 ? 'this site' : 'these sites'} through multi-profile.
+                </Alert>
+              )}
+
+              {q?.finished && !q.running && (
+                <Typography variant="caption" color="text.secondary">
+                  Last quick scan: {new Date(q.finished).toLocaleString()} · {q.domains}
+                </Typography>
+              )}
+
+              <List disablePadding>
+                {visiblePresets.map((p) => {
+                  const liveRes = tryCache[p.id] || p.scan
+                  const isCurrent = p.strategy === current
+                  const isBest = p.id === bestPresetId && !!p.scan && p.scan.passed > 0 && !p.scan.breaksNormal
+                  return (
+                    <StrategyRow
+                      key={p.id}
+                      title={p.name}
+                      subtitle={p.description}
+                      strategy={p.strategy}
+                      liveRes={liveRes}
+                      baseCdnAvg={baseCdnAvg}
+                      isBest={isBest}
+                      isCurrent={isCurrent}
+                      isStubborn={!!p.advanced}
+                      showStubbornBadge={filter === 'all'}
+                      detailsOpen={!!openDetails[p.id]}
+                      isTrying={tryingKey === p.id}
+                      isApplying={applying === p.strategy}
+                      disableTest={scanBusy || !!ds?.running || !domains.trim()}
+                      disableApply={isCurrent || !!applying || !!ds?.running}
+                      onToggleDetails={() => toggleDetails(p.id)}
+                      onTest={() => tryOne(p.id, p.strategy)}
+                      onApply={() => apply(p.strategy)}
+                    />
+                  )
+                })}
+              </List>
+              {(applying || tryingKey) && <LinearProgress />}
+            </Stack>
+          )}
+
+          {/* TAB 2: Deep Scan */}
+          {subTab === 'deep' && (
+            <Stack spacing={2}>
+              <Typography variant="body2" color="text.secondary">
+                Exhaustive scan for rare ISPs where quick presets fail. Starting a Deep Scan pauses bypass for ~15–20 min per site; benchmarking existing results has zero disruption.
               </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                Exhaustive scan for rare ISPs where none of the quick presets work. Unlike Quick Scan, this pauses the bypass for the whole network (about 15–20 min per site).
-              </Typography>
+
               {ds?.running ? (
                 <Stack spacing={1.5}>
                   <Alert
@@ -754,12 +860,7 @@ export default function Strategy() {
                       Start Deep Scan
                     </Button>
                     {!!ds?.candidates?.length && (db?.running ? (
-                      <Button
-                        variant="outlined"
-                        color="error"
-                        startIcon={<CancelIcon />}
-                        onClick={cancelDeepBench}
-                      >
+                      <Button variant="outlined" color="error" startIcon={<CancelIcon />} onClick={cancelDeepBench}>
                         Cancel benchmark
                       </Button>
                     ) : (
@@ -788,34 +889,13 @@ export default function Strategy() {
                     </Box>
                   )}
 
-                  {db?.error && (
-                    <Alert severity="error">{db.error}</Alert>
-                  )}
+                  {db?.error && <Alert severity="error">{db.error}</Alert>}
 
-                  {!!db?.baseline?.length && (
-                    <Alert severity={deepBlockedBaseline.length ? 'info' : 'success'}>
-                      {deepBlockedBaseline.length > 0 ? (
-                        <>
-                          Without bypass: <strong>{deepBlockedBaseline.map((b) => b.domain).join(', ')}</strong> blocked
-                          {deepOpenBaseline.length > 0 && ` · ${deepOpenBaseline.map((b) => b.domain).join(', ')} already reachable`}
-                          {deepBaseCdnAvg > 0 && ` · CDN baseline ${deepBaseCdnAvg} ms`}.
-                        </>
-                      ) : (
-                        <>
-                          Without bypass: all tested sites ({deepOpenBaseline.map((b) => b.domain).join(', ')}) were already reachable directly
-                          {deepBaseCdnAvg > 0 && ` · CDN baseline ${deepBaseCdnAvg} ms`}.
-                        </>
-                      )}
-                      {db?.baselineSanity && db.baselineSanity.length > 0 && (
-                        <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
-                          <Typography variant="caption" color="text.secondary" sx={{ minWidth: 32 }}>
-                            CDN
-                          </Typography>
-                          <ProbeChips results={db.baselineSanity} failColor="error" />
-                        </Stack>
-                      )}
-                    </Alert>
-                  )}
+                  <BaselineSummary
+                    baseline={db?.baseline}
+                    baselineSanity={db?.baselineSanity}
+                    baseCdnAvg={deepBaseCdnAvg}
+                  />
 
                   {db?.finished && !db.running && !!ds?.candidates?.length && (
                     <Typography variant="caption" color="text.secondary">
@@ -823,106 +903,128 @@ export default function Strategy() {
                     </Typography>
                   )}
 
-                  {!!deepRows.length && (
+                  {!deepRows.length ? (
+                    <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
+                      No Deep Scan candidates yet. Run Quick Finder first, or start a Deep Scan above for stubborn ISPs.
+                    </Typography>
+                  ) : (
                     <List disablePadding>
                       {deepRows.map(({ c, origIdx, key, liveRes }) => {
                         const isCurrent = c.strategy === current
                         const isBest = key === bestDeepKey
-                        const isTrying = tryingKey === key
-                        const failedSanity = (liveRes?.sanity || []).filter((s) => !s.ok).map((s) => s.domain)
+                        const covText = c.coverage.length ? ` · ${c.coverage.join(', ')}` : ''
                         return (
-                          <ListItem key={key} divider disableGutters sx={{ display: 'block', py: 1.5 }}>
-                            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
-                              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flex: 1, flexWrap: 'wrap' }} useFlexGap>
-                                <Typography sx={{ fontWeight: 600 }}>#{origIdx + 1} {describeStrategy(c.strategy)}</Typography>
-                                {isBest && <Chip size="small" color="success" label="Best" />}
-                                {isCurrent && <Chip size="small" color="primary" label="Active" />}
-                                {liveRes?.breaksNormal && <Chip size="small" color="error" label="Breaks normal sites" />}
-                                {liveRes && !liveRes.error && (
-                                  <Chip
-                                    size="small"
-                                    variant="outlined"
-                                    color={liveRes.passed === liveRes.total ? 'success' : liveRes.passed > 0 ? 'warning' : 'default'}
-                                    label={
-                                      liveRes.passed > 0
-                                        ? `${liveRes.passed}/${liveRes.total} sites · ${liveRes.avgMs} ms`
-                                        : `0/${liveRes.total} sites`
-                                    }
-                                  />
-                                )}
-                                {renderCdnChip(liveRes, deepBaseCdnAvg)}
-                                {c.coverage.map((cv) => (
-                                  <Chip key={cv} size="small" label={cv} color={/(\d+)\/\1$/.test(cv) ? 'success' : 'default'} variant="outlined" />
-                                ))}
-                              </Stack>
-                              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
-                                <Button size="small" color="inherit" onClick={() => setOpenFlags((prev) => ({ ...prev, [key]: !prev[key] }))}>
-                                  {openFlags[key] ? 'Hide flags' : 'Flags'}
-                                </Button>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  startIcon={<PlayIcon />}
-                                  disabled={scanBusy || !domains.trim()}
-                                  onClick={() => tryOne(key, c.strategy)}
-                                >
-                                  {isTrying ? 'Testing…' : 'Test'}
-                                </Button>
-                                <Button
-                                  size="small"
-                                  variant={isBest && !isCurrent ? 'contained' : 'outlined'}
-                                  color={liveRes?.breaksNormal ? 'warning' : 'primary'}
-                                  disabled={isCurrent || !!applying}
-                                  onClick={() => apply(c.strategy)}
-                                >
-                                  {applying === c.strategy ? 'Applying…' : isCurrent ? 'Active' : 'Apply'}
-                                </Button>
-                              </Stack>
-                            </Stack>
-
-                            {liveRes?.breaksNormal && (
-                              <Alert severity="warning" sx={{ mt: 1 }}>
-                                Breaks normal site(s): {failedSanity.join(', ') || 'nearby CDN'} — avoid this strategy.
-                              </Alert>
-                            )}
-
-                            {liveRes?.error && (
-                              <Alert severity="error" sx={{ mt: 1 }}>
-                                {liveRes.error}
-                              </Alert>
-                            )}
-
-                            {liveRes && !liveRes.error && liveRes.results?.length > 0 && (
-                              <Box sx={{ mt: 1 }}>
-                                <ProbeChips results={liveRes.results} />
-                              </Box>
-                            )}
-
-                            {liveRes && !liveRes.error && liveRes.sanity && liveRes.sanity.length > 0 && (
-                              <Stack direction="row" spacing={1} sx={{ mt: 0.75, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
-                                <Typography variant="caption" color="text.secondary" sx={{ minWidth: 32 }}>
-                                  CDN
-                                </Typography>
-                                <ProbeChips results={liveRes.sanity} failColor="error" />
-                              </Stack>
-                            )}
-
-                            <Collapse in={!!openFlags[key]}>
-                              <Box sx={{ mt: 1 }}>
-                                <Mono>{c.strategy}</Mono>
-                              </Box>
-                            </Collapse>
-                          </ListItem>
+                          <StrategyRow
+                            key={key}
+                            title={`#${origIdx + 1} ${describeStrategy(c.strategy)}`}
+                            subtitle={`Deep Scan${covText}`}
+                            strategy={c.strategy}
+                            liveRes={liveRes}
+                            baseCdnAvg={deepBaseCdnAvg}
+                            isBest={isBest}
+                            isCurrent={isCurrent}
+                            detailsOpen={!!openDetails[key]}
+                            isTrying={tryingKey === key}
+                            isApplying={applying === c.strategy}
+                            disableTest={scanBusy || !domains.trim()}
+                            disableApply={isCurrent || !!applying}
+                            onToggleDetails={() => toggleDetails(key)}
+                            onTest={() => tryOne(key, c.strategy)}
+                            onApply={() => apply(c.strategy)}
+                          />
                         )
                       })}
                     </List>
                   )}
                 </Stack>
               )}
-            </Box>
-          </Stack>
-        </AccordionDetails>
-      </Accordion>
+              {(applying || tryingKey) && <LinearProgress />}
+            </Stack>
+          )}
+
+          {/* TAB 3: Custom */}
+          {subTab === 'custom' && (
+            <Stack spacing={2}>
+              <Typography variant="body2" color="text.secondary">
+                Paste custom desync flags and test them safely against the sites above without interrupting your running bypass.
+              </Typography>
+              <TextField
+                multiline
+                minRows={3}
+                fullWidth
+                value={custom}
+                onChange={(e) => setCustom(e.target.value)}
+                placeholder="--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5"
+                slotProps={{ input: { sx: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 13 } } }}
+              />
+              <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap' }} useFlexGap>
+                <Button
+                  variant="outlined"
+                  startIcon={<PlayIcon />}
+                  disabled={!custom.trim() || scanBusy || !!ds?.running || !domains.trim()}
+                  onClick={() => tryOne('__custom__', custom.trim())}
+                >
+                  {tryingKey === '__custom__' ? 'Testing…' : 'Test (no disruption)'}
+                </Button>
+                <Button
+                  variant="contained"
+                  disabled={!custom.trim() || !!applying || !!ds?.running}
+                  onClick={() => apply(custom.trim())}
+                >
+                  Apply
+                </Button>
+              </Stack>
+
+              {customTry && (
+                <Box
+                  sx={{
+                    p: 1.5,
+                    borderRadius: 1.5,
+                    bgcolor: 'action.hover',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 1.25,
+                  }}
+                >
+                  <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }} useFlexGap>
+                    {!customTry.error && (
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        color={customTry.passed === customTry.total ? 'success' : customTry.passed > 0 ? 'warning' : 'default'}
+                        label={customTry.passed > 0 ? `${customTry.passed}/${customTry.total} · ${customTry.avgMs} ms` : `0/${customTry.total}`}
+                      />
+                    )}
+                    <CdnBadge res={customTry} baseCdnAvg={baseCdnAvg} />
+                  </Stack>
+                  {customTry.results?.length > 0 && (
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+                      <Typography variant="caption" color="text.secondary" sx={{ minWidth: 44 }}>
+                        Sites
+                      </Typography>
+                      <ProbeChips results={customTry.results} />
+                    </Stack>
+                  )}
+                  {customTry.sanity && customTry.sanity.length > 0 && (
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+                      <Typography variant="caption" color="text.secondary" sx={{ minWidth: 44 }}>
+                        CDN
+                      </Typography>
+                      <ProbeChips results={customTry.sanity} failColor="error" />
+                    </Stack>
+                  )}
+                  {customTry.breaksNormal && (
+                    <Alert severity="warning" sx={{ py: 0.25 }}>
+                      Breaks normal site(s): {(customTry.sanity || []).filter((s) => !s.ok).map((s) => s.domain).join(', ') || 'nearby CDN'} — avoid this strategy.
+                    </Alert>
+                  )}
+                </Box>
+              )}
+              {(applying || tryingKey === '__custom__') && <LinearProgress />}
+            </Stack>
+          )}
+        </Box>
+      </Paper>
 
       {/* Deep scan confirmation */}
       <Dialog open={confirmDeep} onClose={() => setConfirmDeep(false)}>
@@ -931,7 +1033,7 @@ export default function Strategy() {
           <Typography>
             Deep Scan pauses the DPI bypass for the whole network while it runs, roughly{' '}
             {Math.max(1, domains.trim().split(/\s+/).length) * 15}–{Math.max(1, domains.trim().split(/\s+/).length) * 20} minutes.
-            Use <strong>Quick Scan</strong> above first if you want zero disruption.
+            Use <strong>Quick Finder</strong> first if you want zero disruption.
           </Typography>
         </DialogContent>
         <DialogActions>
