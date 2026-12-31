@@ -182,7 +182,7 @@ export default function Settings() {
             label="Autohostlist mode (only bypass blocked sites)"
           />
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 5.5, mt: -0.5 }}>
-            Off (recommended): bypasses all web traffic with zero first-load delay. On: leaves normal sites untouched and auto-learns blocked domains on the 1st failure (queues 16 packets; pair with Block QUIC for best results).
+            Off (recommended): bypasses all web traffic with zero first-load delay. On: leaves normal sites untouched and auto-learns blocked domains after 2 quick failures (queues 16 packets; pair with Block QUIC for best results).
           </Typography>
         </Box>
         <Box sx={{ mt: 2 }}>

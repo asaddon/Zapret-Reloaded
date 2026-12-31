@@ -161,7 +161,7 @@ daemon_start()
 	if [ "$AUTO_HOSTLIST" = 1 ]; then
 		touch "$HOSTLIST_AUTO" 2>/dev/null
 		chmod 0666 "$HOSTLIST_AUTO" 2>/dev/null
-		auto_args="--hostlist-auto=$HOSTLIST_AUTO --hostlist-auto-fail-threshold=1 --hostlist-auto-fail-time=60 --hostlist-auto-retrans-threshold=2 --hostlist-auto-retrans-reset=1"
+		auto_args="--hostlist-auto=$HOSTLIST_AUTO --hostlist-auto-fail-threshold=2 --hostlist-auto-fail-time=60 --hostlist-auto-retrans-threshold=2 --hostlist-auto-retrans-reset=1 --hostlist-auto-incoming-maxseq=1500"
 	fi
 	local has_stubborn=0
 	if [ -s "$HOSTLIST_STUBBORN" ] && awk '!/^[[:space:]]*(#|$)/ { f=1; exit } END { exit !f }' "$HOSTLIST_STUBBORN" 2>/dev/null; then
