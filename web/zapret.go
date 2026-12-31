@@ -71,7 +71,7 @@ func detached(logPath string, env []string, name string, args ...string) (int, e
 
 // ---------------- config (a sourced shell file) ----------------
 
-const defaultStubbornStrategy = "--lua-desync=wssize_fixer:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3"
+const defaultStubbornStrategy = "--lua-desync=wssize_fixer:wsize=1:scale=6:cutoff=d2 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3"
 
 var configKeys = []string{"ZAPRET_DIR", "QNUM", "DESYNC_MARK", "WAN_IF", "PORTS_TCP", "PKT_OUT", "PKT_IN", "HOSTLIST_EXCLUDE", "HOSTLIST_STUBBORN", "STUBBORN_STRATEGY", "SCOPE_IP", "STRATEGY"}
 

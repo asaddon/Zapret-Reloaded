@@ -35,7 +35,7 @@ PKT_IN=8
 HOSTLIST_EXCLUDE="$ADDON_DIR/hosts-exclude.txt"
 # stubborn sites (one hostname per line) handled by a heavier profile so normal browsing stays fast
 HOSTLIST_STUBBORN="$ADDON_DIR/hosts-stubborn.txt"
-STUBBORN_STRATEGY='--lua-desync=wssize_fixer:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3'
+STUBBORN_STRATEGY='--lua-desync=wssize_fixer:wsize=1:scale=6:cutoff=d2 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3'
 # test mode: set to an IP (router WAN IP for router-local traffic, or a LAN client IP) to desync ONLY traffic from/to it.
 # rules are then inserted BEFORE other bypass rules so they take effect.
 # empty = whole network, rules appended
@@ -53,7 +53,7 @@ load_config()
 	. "$CONFIG"
 	[ -z "$STRATEGY" ] && [ -n "$NFQWS2_STRATEGY" ] && STRATEGY="$NFQWS2_STRATEGY"
 	[ -n "$HOSTLIST_STUBBORN" ] || HOSTLIST_STUBBORN="$ADDON_DIR/hosts-stubborn.txt"
-	[ -n "$STUBBORN_STRATEGY" ] || STUBBORN_STRATEGY="--lua-desync=wssize_fixer:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3"
+	[ -n "$STUBBORN_STRATEGY" ] || STUBBORN_STRATEGY="--lua-desync=wssize_fixer:wsize=1:scale=6:cutoff=d2 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3"
 	ENGINE="$ZAPRET_DIR/zapret-reloaded"
 	[ -x "$ENGINE" ] || ENGINE="$ZAPRET_DIR/nfq2/nfqws2"
 	if [ -z "$WAN_IF" ]; then
