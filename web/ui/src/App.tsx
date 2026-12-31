@@ -6,7 +6,7 @@ import {
 import DashboardIcon from '@mui/icons-material/SpaceDashboardOutlined'
 import TuneIcon from '@mui/icons-material/TuneOutlined'
 import SettingsIcon from '@mui/icons-material/SettingsOutlined'
-import BuildIcon from '@mui/icons-material/BuildOutlined'
+import DescriptionIcon from '@mui/icons-material/DescriptionOutlined'
 import InfoIcon from '@mui/icons-material/InfoOutlined'
 import TroubleshootIcon from '@mui/icons-material/TroubleshootOutlined'
 import HubIcon from '@mui/icons-material/HubOutlined'
@@ -38,7 +38,7 @@ const tabs = [
   { key: 'traffic', label: 'Traffic', icon: <HubIcon /> },
   { key: 'watchdog', label: 'Watchdog', icon: <HealthIcon /> },
   { key: 'settings', label: 'Settings', icon: <SettingsIcon /> },
-  { key: 'tools', label: 'Tools', icon: <BuildIcon /> },
+  { key: 'logs', label: 'Logs', icon: <DescriptionIcon /> },
   { key: 'system', label: 'System', icon: <InfoIcon /> },
 ]
 
@@ -47,6 +47,7 @@ const DRAWER_COLLAPSED = 68
 
 function currentTab() {
   const h = window.location.hash.replace('#', '')
+  if (h === 'tools') return 'logs'
   return tabs.some((t) => t.key === h) ? h : 'dashboard'
 }
 
@@ -397,7 +398,7 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
           {tab === 'traffic' && <Traffic />}
           {tab === 'watchdog' && <Watchdog />}
           {tab === 'settings' && <Settings />}
-          {tab === 'tools' && <Tools />}
+          {tab === 'logs' && <Tools />}
           {tab === 'system' && <System />}
         </Container>
       </Box>

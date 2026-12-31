@@ -152,6 +152,59 @@ export interface DetectorState {
   error?: string
 }
 
+export interface DiagIPResult {
+  ip: string
+  cloudflare: boolean
+  tcpOk: boolean
+  connectMs: number
+  error?: string
+}
+
+export interface DiagHTTPSResult {
+  ip: string
+  ok: boolean
+  httpCode: number
+  connectMs: number
+  tlsMs: number
+  totalMs: number
+  tlsVersion?: string
+  bytes: number
+  server?: string
+  location?: string
+  title?: string
+  cfChallenge: boolean
+  error?: string
+  tls12Ok?: boolean
+  tls12Code?: number
+  tls12Ms?: number
+}
+
+export interface DiagCFCandidate {
+  ip: string
+  httpCode: number
+  ms: number
+  title?: string
+}
+
+export interface DiagResult {
+  domain: string
+  checkedAt: string
+  zapretRunning: boolean
+  profile: 'main' | 'stubborn' | 'excluded' | 'stopped'
+  verdict: 'works' | 'dpi_block' | 'ip_block' | 'dns_issue' | 'site_block' | 'site_error' | 'error'
+  verdictTitle: string
+  verdictDetail: string
+  hints: string[]
+  dnsStatus: 'ok' | 'differs' | 'hijacked' | 'missing_local' | 'nxdomain'
+  localIps: string[]
+  dohIps: string[]
+  cloudflare: boolean
+  ips: DiagIPResult[]
+  https?: DiagHTTPSResult
+  cfCandidates: DiagCFCandidate[]
+  rawSummary: string
+}
+
 export interface WatchdogConfig {
   enabled: boolean
   autoHeal: boolean

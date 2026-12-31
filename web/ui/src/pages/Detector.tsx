@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Alert, Box, Button, Card, CardContent, Chip, FormControlLabel, Grid, LinearProgress, Paper,
-  Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
-  Tooltip, Typography,
+  Alert, Box, Button, Card, CardContent, Chip, Collapse, FormControlLabel, Grid, LinearProgress,
+  Paper, Stack, Switch, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  Tabs, TextField, Tooltip, Typography,
 } from '@mui/material'
 import PlayIcon from '@mui/icons-material/PlayArrowRounded'
 import CancelIcon from '@mui/icons-material/CancelOutlined'
 import ContentCopyIcon from '@mui/icons-material/ContentCopyRounded'
 import BoltIcon from '@mui/icons-material/BoltRounded'
+import SearchIcon from '@mui/icons-material/SearchRounded'
+import CheckCircleIcon from '@mui/icons-material/CheckCircleRounded'
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineRounded'
+import AddIcon from '@mui/icons-material/AddRounded'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMoreRounded'
+import ExpandLessIcon from '@mui/icons-material/ExpandLessRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, DetectorState, SiteDetectResult } from '../api'
-import { Section, toast } from '../components'
+import { api, DetectorState, DiagResult, SiteDetectResult } from '../api'
+import { Mono, Section, toast } from '../components'
 
 const SAMPLE = 'pornhub.com paradisehill.cc xvideos.com google.com cloudflare.com github.com'
 
@@ -33,8 +39,54 @@ function outcomeMeta(o: SiteDetectResult['outcome']): { label: string; color: 's
   }
 }
 
+function verdictSeverity(v: DiagResult['verdict']): 'success' | 'warning' | 'error' | 'info' {
+  switch (v) {
+    case 'works':
+      return 'success'
+    case 'dpi_block':
+    case 'ip_block':
+      return 'error'
+    case 'dns_issue':
+    case 'site_block':
+      return 'warning'
+    default:
+      return 'info'
+  }
+}
+
+function dnsStatusMeta(st: DiagResult['dnsStatus']): { label: string; color: 'success' | 'warning' | 'error' | 'info' } {
+  switch (st) {
+    case 'ok':
+      return { label: 'Matches DoH', color: 'success' }
+    case 'differs':
+      return { label: 'Differs (CDN / rewrite)', color: 'info' }
+    case 'hijacked':
+      return { label: 'DNS Hijack / Stub IP', color: 'error' }
+    case 'missing_local':
+      return { label: 'Local DNS empty', color: 'warning' }
+    case 'nxdomain':
+      return { label: 'NXDOMAIN', color: 'error' }
+  }
+}
+
+function profileMeta(p: DiagResult['profile']): { label: string; color: 'primary' | 'info' | 'warning' | 'default' } {
+  switch (p) {
+    case 'main':
+      return { label: 'Main profile', color: 'primary' }
+    case 'stubborn':
+      return { label: 'Stubborn profile', color: 'info' }
+    case 'excluded':
+      return { label: 'Excluded', color: 'warning' }
+    default:
+      return { label: 'Zapret stopped', color: 'default' }
+  }
+}
+
 export default function Detector() {
   const qc = useQueryClient()
+  const [subTab, setSubTab] = useState(0)
+
+  // Batch Detector state
   const det = useQuery({
     queryKey: ['detector'],
     queryFn: () => api<DetectorState>('/detector'),
@@ -50,6 +102,14 @@ export default function Detector() {
   const [checkDns, setCheckDns] = useState(true)
   const [tryTls12, setTryTls12] = useState(true)
 
+  // Deep Site Diagnostic state
+  const [diagInput, setDiagInput] = useState('')
+  const [diagBusy, setDiagBusy] = useState(false)
+  const [diagError, setDiagError] = useState('')
+  const [diagRes, setDiagRes] = useState<DiagResult | null>(null)
+  const [showRaw, setShowRaw] = useState(false)
+  const [addingStub, setAddingStub] = useState(false)
+
   useEffect(() => {
     if (domInit.current || !det.data) return
     domInit.current = true
@@ -60,7 +120,7 @@ export default function Detector() {
     }
   }, [det.data])
 
-  const run = async () => {
+  const runBatch = async () => {
     try {
       await api('/detector', 'POST', { domains, checkDns, tryTls12 })
       toast('DPI Detector started', 'info')
@@ -70,7 +130,7 @@ export default function Detector() {
     qc.invalidateQueries({ queryKey: ['detector'] })
   }
 
-  const stop = async () => {
+  const stopBatch = async () => {
     try {
       await api('/detector', 'DELETE')
       toast('Stopping detector…', 'info')
@@ -89,17 +149,60 @@ export default function Detector() {
     setDomains(list.join(' '))
   }
 
+  const runDiagnose = async (target?: string) => {
+    const dom = (target ?? diagInput).trim()
+    if (!dom) return
+    setSubTab(1)
+    setDiagInput(dom)
+    setDiagBusy(true)
+    setDiagError('')
+    setDiagRes(null)
+    setShowRaw(false)
+    try {
+      const r = await api<DiagResult>('/diagnose', 'POST', { domain: dom })
+      setDiagRes(r)
+    } catch (e: any) {
+      setDiagError(e.message)
+      toast(e.message, 'error')
+    } finally {
+      setDiagBusy(false)
+    }
+  }
+
+  const addToStubborn = async (domain: string) => {
+    setAddingStub(true)
+    try {
+      const r = await api<{ added: boolean }>('/traffic/list', 'POST', { domain, list: 'stubborn' })
+      toast(r.added ? `Added ${domain} to Stubborn sites` : `${domain} is already in Stubborn sites`, r.added ? 'success' : 'info')
+      qc.invalidateQueries({ queryKey: ['status'] })
+      qc.invalidateQueries({ queryKey: ['stubborn'] })
+    } catch (e: any) {
+      toast(e.message, 'error')
+    } finally {
+      setAddingStub(false)
+    }
+  }
+
+  const copyText = async (txt: string, msg: string) => {
+    try {
+      await navigator.clipboard.writeText(txt)
+      toast(msg)
+    } catch {
+      toast('Could not copy to clipboard', 'error')
+    }
+  }
+
+  const openInQuickFinder = (doms: string[]) => {
+    sessionStorage.setItem('zr-prefill-domains', doms.join(' '))
+    window.location.hash = 'strategy'
+  }
+
   const d = det.data
   const results = d?.results || []
   const sum = d?.summary || {}
   const stillBlocked = results.filter((r) => r.outcome === 'blocked').map((r) => r.domain)
 
-  const fixInQuickFinder = () => {
-    sessionStorage.setItem('zr-prefill-domains', stillBlocked.join(' '))
-    window.location.hash = 'strategy'
-  }
-
-  const copyReport = async () => {
+  const copyBatchReport = () => {
     const lines = [
       'Zapret-Reloaded DPI Detector Report',
       `Date: ${d?.finished ? new Date(d.finished).toLocaleString() : new Date().toLocaleString()}`,
@@ -111,188 +214,508 @@ export default function Detector() {
         return `${r.domain} | ${r.outcome} | direct=${dir} | zapret=${thr} | ${r.reason}`
       }),
     ]
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'))
-      toast('Report copied to clipboard')
-    } catch {
-      toast('Could not copy report', 'error')
-    }
+    copyText(lines.join('\n'), 'Report copied to clipboard')
   }
 
   const pct = d?.total ? Math.min(100, Math.round((d.step / d.total) * 100)) : 0
 
   return (
     <Stack spacing={2.5}>
-      <Section
-        title="DPI Detector"
-        subtitle="Compares every site directly (bypassing Zapret-Reloaded) vs through Zapret-Reloaded, and checks DNS integrity against DoH."
-      >
-        <Stack spacing={2}>
-          <TextField
-            label="Sites to check (space separated, max 20)"
-            value={domains}
-            onChange={(e) => setDomains(e.target.value)}
-            fullWidth
-            size="small"
-            multiline
-            minRows={2}
-            maxRows={4}
-            disabled={!!d?.running}
-            placeholder={SAMPLE}
-          />
-          <Stack
-            direction={{ xs: 'column', sm: 'row' }}
-            spacing={1.5}
-            sx={{ alignItems: { sm: 'center' }, justifyContent: 'space-between', flexWrap: 'wrap' }}
-            useFlexGap
+      <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
+        <Tabs value={subTab} onChange={(_, v) => setSubTab(v)} variant="scrollable">
+          <Tab label="Batch Detector" />
+          <Tab label="Deep Diagnostic" />
+        </Tabs>
+      </Box>
+
+      {subTab === 0 && (
+        <Stack spacing={2.5}>
+          <Section
+            title="Batch Detector"
+            subtitle="Compares up to 20 sites directly (bypassing Zapret-Reloaded) vs through Zapret-Reloaded, and checks DNS integrity against DoH."
           >
-            <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center' }} useFlexGap>
-              <Button size="small" variant="text" onClick={() => setDomains(SAMPLE)} disabled={!!d?.running}>
-                Fill sample
-              </Button>
-              <Button size="small" variant="text" onClick={fillStubborn} disabled={!!d?.running}>
-                From Stubborn
-              </Button>
-              <FormControlLabel
-                control={<Switch size="small" checked={checkDns} onChange={(e) => setCheckDns(e.target.checked)} disabled={!!d?.running} />}
-                label={<Typography variant="body2">Check DNS</Typography>}
+            <Stack spacing={2}>
+              <TextField
+                label="Sites to check (space separated, max 20)"
+                value={domains}
+                onChange={(e) => setDomains(e.target.value)}
+                fullWidth
+                size="small"
+                multiline
+                minRows={2}
+                maxRows={4}
+                disabled={!!d?.running}
+                placeholder={SAMPLE}
               />
-              <FormControlLabel
-                control={<Switch size="small" checked={tryTls12} onChange={(e) => setTryTls12(e.target.checked)} disabled={!!d?.running} />}
-                label={<Typography variant="body2">Try TLS 1.2</Typography>}
-              />
-            </Stack>
-            {d?.running ? (
-              <Button variant="outlined" color="error" startIcon={<CancelIcon />} onClick={stop}>
-                Stop
-              </Button>
-            ) : (
-              <Button variant="contained" startIcon={<PlayIcon />} onClick={run} disabled={!domains.trim()}>
-                Run Detector
-              </Button>
-            )}
-          </Stack>
-
-          {d?.running && (
-            <Box>
-              <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 0.75 }}>
-                <Typography variant="body2" color="text.secondary">
-                  Probing {d.current}…
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {d.step} / {d.total}
-                </Typography>
-              </Stack>
-              <LinearProgress variant="determinate" value={pct} />
-            </Box>
-          )}
-          {d?.error && <Alert severity="error">{d.error}</Alert>}
-        </Stack>
-      </Section>
-
-      {!!results.length && (
-        <>
-          <Grid container spacing={2}>
-            {[
-              { label: 'Works', val: sum.works || 0, color: 'success.main' },
-              { label: 'Fixed by Zapret', val: sum.fixed || 0, color: 'info.main' },
-              { label: 'Still blocked', val: sum.blocked || 0, color: 'error.main' },
-              { label: 'Broken / DNS', val: (sum.broken || 0) + (sum.fake_dns || 0), color: 'warning.main' },
-            ].map((s) => (
-              <Grid key={s.label} size={{ xs: 6, md: 3 }}>
-                <Card variant="outlined">
-                  <CardContent sx={{ py: 2 }}>
-                    <Typography variant="overline" color="text.secondary">
-                      {s.label}
-                    </Typography>
-                    <Typography variant="h4" sx={{ fontWeight: 700, color: s.val > 0 ? s.color : 'text.primary', fontVariantNumeric: 'tabular-nums' }}>
-                      {s.val}
-                    </Typography>
-                  </CardContent>
-                </Card>
-              </Grid>
-            ))}
-          </Grid>
-
-          <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
-            <Stack
-              direction={{ xs: 'column', sm: 'row' }}
-              spacing={1.5}
-              sx={{ p: 2, borderBottom: 1, borderColor: 'divider', alignItems: { sm: 'center' }, justifyContent: 'space-between' }}
-            >
-              <Box>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  Results
-                </Typography>
-                {d?.finished && (
-                  <Typography variant="caption" color="text.secondary">
-                    Completed {new Date(d.finished).toLocaleString()}
-                  </Typography>
-                )}
-              </Box>
-              <Stack direction="row" spacing={1}>
-                {stillBlocked.length > 0 && (
-                  <Button size="small" variant="contained" startIcon={<BoltIcon />} onClick={fixInQuickFinder}>
-                    Fix {stillBlocked.length} in Quick Finder
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                spacing={1.5}
+                sx={{ alignItems: { sm: 'center' }, justifyContent: 'space-between', flexWrap: 'wrap' }}
+                useFlexGap
+              >
+                <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center' }} useFlexGap>
+                  <Button size="small" variant="text" onClick={() => setDomains(SAMPLE)} disabled={!!d?.running}>
+                    Fill sample
+                  </Button>
+                  <Button size="small" variant="text" onClick={fillStubborn} disabled={!!d?.running}>
+                    From Stubborn
+                  </Button>
+                  <FormControlLabel
+                    control={<Switch size="small" checked={checkDns} onChange={(e) => setCheckDns(e.target.checked)} disabled={!!d?.running} />}
+                    label={<Typography variant="body2">Check DNS</Typography>}
+                  />
+                  <FormControlLabel
+                    control={<Switch size="small" checked={tryTls12} onChange={(e) => setTryTls12(e.target.checked)} disabled={!!d?.running} />}
+                    label={<Typography variant="body2">Try TLS 1.2</Typography>}
+                  />
+                </Stack>
+                {d?.running ? (
+                  <Button variant="outlined" color="error" startIcon={<CancelIcon />} onClick={stopBatch}>
+                    Stop
+                  </Button>
+                ) : (
+                  <Button variant="contained" startIcon={<PlayIcon />} onClick={runBatch} disabled={!domains.trim()}>
+                    Run Detector
                   </Button>
                 )}
-                <Button size="small" variant="outlined" startIcon={<ContentCopyIcon />} onClick={copyReport}>
-                  Copy report
-                </Button>
               </Stack>
+
+              {d?.running && (
+                <Box>
+                  <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 0.75 }}>
+                    <Typography variant="body2" color="text.secondary">
+                      Probing {d.current}…
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {d.step} / {d.total}
+                    </Typography>
+                  </Stack>
+                  <LinearProgress variant="determinate" value={pct} />
+                </Box>
+              )}
+              {d?.error && <Alert severity="error">{d.error}</Alert>}
             </Stack>
-            <TableContainer>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Site</TableCell>
-                    <TableCell>Direct</TableCell>
-                    <TableCell>Through Zapret</TableCell>
-                    <TableCell>Outcome</TableCell>
-                    <TableCell>What happened</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {results.map((r) => {
-                    const meta = outcomeMeta(r.outcome)
-                    return (
-                      <TableRow key={r.domain} hover>
-                        <TableCell sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{r.domain}</TableCell>
-                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                          {r.direct.ok ? (
-                            <Chip size="small" variant="outlined" color="success" label={`OK · ${r.direct.ms}ms${r.direct.tlsVersion ? ` · TLS ${r.direct.tlsVersion}` : ''}`} />
-                          ) : (
-                            <Chip size="small" variant="outlined" color="error" label={r.blockType || r.direct.error || 'blocked'} />
-                          )}
-                        </TableCell>
-                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                          {r.through.ok ? (
-                            <Chip size="small" variant="outlined" color="success" label={`HTTP ${r.through.code} · ${r.through.ms}ms${r.through.tlsVersion ? ` · TLS ${r.through.tlsVersion}` : ''}`} />
-                          ) : (
-                            <Chip size="small" variant="outlined" color="error" label={r.through.error || 'blocked'} />
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <Chip size="small" color={meta.color} label={meta.label} />
-                        </TableCell>
-                        <TableCell>
-                          <Typography variant="body2">{r.reason}</Typography>
-                          {r.fakeDns && (
-                            <Tooltip title="Router DNS differed from DoH">
-                              <Typography variant="caption" color="warning.main" sx={{ display: 'block' }}>
-                                Local: {(r.localIps || []).join(', ') || 'none'} · DoH: {(r.dohIps || []).join(', ')}
-                              </Typography>
-                            </Tooltip>
-                          )}
-                        </TableCell>
+          </Section>
+
+          {!!results.length && (
+            <>
+              <Grid container spacing={2}>
+                {[
+                  { label: 'Works', val: sum.works || 0, color: 'success.main' },
+                  { label: 'Fixed by Zapret', val: sum.fixed || 0, color: 'info.main' },
+                  { label: 'Still blocked', val: sum.blocked || 0, color: 'error.main' },
+                  { label: 'Broken / DNS', val: (sum.broken || 0) + (sum.fake_dns || 0), color: 'warning.main' },
+                ].map((s) => (
+                  <Grid key={s.label} size={{ xs: 6, md: 3 }}>
+                    <Card variant="outlined">
+                      <CardContent sx={{ py: 2 }}>
+                        <Typography variant="overline" color="text.secondary">
+                          {s.label}
+                        </Typography>
+                        <Typography variant="h4" sx={{ fontWeight: 700, color: s.val > 0 ? s.color : 'text.primary', fontVariantNumeric: 'tabular-nums' }}>
+                          {s.val}
+                        </Typography>
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                ))}
+              </Grid>
+
+              <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  spacing={1.5}
+                  sx={{ p: 2, borderBottom: 1, borderColor: 'divider', alignItems: { sm: 'center' }, justifyContent: 'space-between' }}
+                >
+                  <Box>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                      Results
+                    </Typography>
+                    {d?.finished && (
+                      <Typography variant="caption" color="text.secondary">
+                        Completed {new Date(d.finished).toLocaleString()}
+                      </Typography>
+                    )}
+                  </Box>
+                  <Stack direction="row" spacing={1}>
+                    {stillBlocked.length > 0 && (
+                      <Button size="small" variant="contained" startIcon={<BoltIcon />} onClick={() => openInQuickFinder(stillBlocked)}>
+                        Fix {stillBlocked.length} in Quick Finder
+                      </Button>
+                    )}
+                    <Button size="small" variant="outlined" startIcon={<ContentCopyIcon />} onClick={copyBatchReport}>
+                      Copy report
+                    </Button>
+                  </Stack>
+                </Stack>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Site</TableCell>
+                        <TableCell>Direct</TableCell>
+                        <TableCell>Through Zapret</TableCell>
+                        <TableCell>Outcome</TableCell>
+                        <TableCell>What happened</TableCell>
+                        <TableCell align="right">Details</TableCell>
                       </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          </Paper>
-        </>
+                    </TableHead>
+                    <TableBody>
+                      {results.map((r) => {
+                        const meta = outcomeMeta(r.outcome)
+                        return (
+                          <TableRow key={r.domain} hover>
+                            <TableCell sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{r.domain}</TableCell>
+                            <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                              {r.direct.ok ? (
+                                <Chip size="small" variant="outlined" color="success" label={`OK · ${r.direct.ms}ms${r.direct.tlsVersion ? ` · TLS ${r.direct.tlsVersion}` : ''}`} />
+                              ) : (
+                                <Chip size="small" variant="outlined" color="error" label={r.blockType || r.direct.error || 'blocked'} />
+                              )}
+                            </TableCell>
+                            <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                              {r.through.ok ? (
+                                <Chip size="small" variant="outlined" color="success" label={`HTTP ${r.through.code} · ${r.through.ms}ms${r.through.tlsVersion ? ` · TLS ${r.through.tlsVersion}` : ''}`} />
+                              ) : (
+                                <Chip size="small" variant="outlined" color="error" label={r.through.error || 'blocked'} />
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              <Chip size="small" color={meta.color} label={meta.label} />
+                            </TableCell>
+                            <TableCell>
+                              <Typography variant="body2">{r.reason}</Typography>
+                              {r.fakeDns && (
+                                <Tooltip title="Router DNS differed from DoH">
+                                  <Typography variant="caption" color="warning.main" sx={{ display: 'block' }}>
+                                    Local: {(r.localIps || []).join(', ') || 'none'} · DoH: {(r.dohIps || []).join(', ')}
+                                  </Typography>
+                                </Tooltip>
+                              )}
+                            </TableCell>
+                            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                              <Button size="small" startIcon={<SearchIcon />} onClick={() => runDiagnose(r.domain)}>
+                                Diagnose
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </Paper>
+            </>
+          )}
+        </Stack>
+      )}
+
+      {subTab === 1 && (
+        <Stack spacing={2.5}>
+          <Section
+            title="Deep Site Diagnostic"
+            subtitle="Inspect one site step-by-step: local DNS vs DoH, per-IP TCP 443 reachability, TLS handshake timing, Cloudflare challenges, and alternate Cloudflare edge IPs."
+          >
+            <Stack
+              component="form"
+              onSubmit={(e) => {
+                e.preventDefault()
+                runDiagnose()
+              }}
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={1.5}
+            >
+              <TextField
+                size="small"
+                label="Domain or URL"
+                placeholder="example.com or https://example.com"
+                value={diagInput}
+                onChange={(e) => setDiagInput(e.target.value)}
+                disabled={diagBusy}
+                fullWidth
+              />
+              <Button
+                type="submit"
+                variant="contained"
+                startIcon={<SearchIcon />}
+                disabled={diagBusy || !diagInput.trim()}
+                sx={{ px: 3, whiteSpace: 'nowrap' }}
+              >
+                {diagBusy ? 'Checking…' : 'Diagnose'}
+              </Button>
+            </Stack>
+
+            {diagBusy && (
+              <Box sx={{ mt: 2 }}>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 0.75 }}>
+                  Checking DNS, TCP port 443, and TLS handshake…
+                </Typography>
+                <LinearProgress />
+              </Box>
+            )}
+            {diagError && <Alert severity="error" sx={{ mt: 2 }}>{diagError}</Alert>}
+          </Section>
+
+          {diagRes && (
+            <>
+              {/* Verdict Banner */}
+              <Paper
+                variant="outlined"
+                sx={{
+                  p: 2.5,
+                  borderLeft: 4,
+                  borderLeftColor: `${verdictSeverity(diagRes.verdict)}.main`,
+                }}
+              >
+                <Stack spacing={1.5}>
+                  <Stack
+                    direction={{ xs: 'column', sm: 'row' }}
+                    spacing={1.5}
+                    sx={{ alignItems: { sm: 'flex-start' }, justifyContent: 'space-between' }}
+                  >
+                    <Box>
+                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 0.5 }} useFlexGap>
+                        <Typography variant="h6" sx={{ fontWeight: 700 }}>
+                          {diagRes.verdictTitle}
+                        </Typography>
+                        <Chip size="small" variant="outlined" color={profileMeta(diagRes.profile).color} label={profileMeta(diagRes.profile).label} />
+                        {diagRes.cloudflare && <Chip size="small" variant="outlined" label="Cloudflare" />}
+                      </Stack>
+                      <Typography variant="body2" color="text.secondary">
+                        {diagRes.verdictDetail}
+                      </Typography>
+                    </Box>
+
+                    <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', flexShrink: 0 }} useFlexGap>
+                      {diagRes.verdict === 'dpi_block' && (
+                        <>
+                          <Button size="small" variant="contained" startIcon={<BoltIcon />} onClick={() => openInQuickFinder([diagRes.domain])}>
+                            Quick Finder
+                          </Button>
+                          {diagRes.profile !== 'stubborn' && (
+                            <Button size="small" variant="outlined" startIcon={<AddIcon />} disabled={addingStub} onClick={() => addToStubborn(diagRes.domain)}>
+                              Stubborn
+                            </Button>
+                          )}
+                        </>
+                      )}
+                      <Button size="small" variant="outlined" startIcon={<ContentCopyIcon />} onClick={() => copyText(diagRes.rawSummary, 'Diagnostic report copied')}>
+                        Copy report
+                      </Button>
+                    </Stack>
+                  </Stack>
+
+                  {(diagRes.hints || []).length > 0 && (
+                    <Box
+                      sx={{
+                        p: 1.5,
+                        borderRadius: 1.5,
+                        bgcolor: 'action.hover',
+                      }}
+                    >
+                      <Typography variant="caption" sx={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                        What to try next
+                      </Typography>
+                      <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.25 }}>
+                        {diagRes.hints.map((h, i) => (
+                          <Typography key={i} component="li" variant="body2" sx={{ mt: 0.25 }}>
+                            {h}
+                          </Typography>
+                        ))}
+                      </Box>
+                    </Box>
+                  )}
+                </Stack>
+              </Paper>
+
+              {/* 3-Column Breakdown */}
+              <Grid container spacing={2}>
+                {/* 1. DNS */}
+                <Grid size={{ xs: 12, md: 4 }}>
+                  <Card variant="outlined" sx={{ height: '100%' }}>
+                    <CardContent>
+                      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
+                        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                          1. DNS Resolution
+                        </Typography>
+                        <Chip size="small" color={dnsStatusMeta(diagRes.dnsStatus).color} label={dnsStatusMeta(diagRes.dnsStatus).label} />
+                      </Stack>
+                      <Stack spacing={1.25}>
+                        <Box>
+                          <Typography variant="caption" color="text.secondary">
+                            Router DNS (local)
+                          </Typography>
+                          <Typography variant="body2" sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                            {(diagRes.localIps || []).length ? diagRes.localIps.join(', ') : '(no answer)'}
+                          </Typography>
+                        </Box>
+                        <Box>
+                          <Typography variant="caption" color="text.secondary">
+                            Public DoH (1.1.1.1 / Google)
+                          </Typography>
+                          <Typography variant="body2" sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                            {(diagRes.dohIps || []).length ? diagRes.dohIps.join(', ') : '(no answer)'}
+                          </Typography>
+                        </Box>
+                      </Stack>
+                    </CardContent>
+                  </Card>
+                </Grid>
+
+                {/* 2. TCP 443 */}
+                <Grid size={{ xs: 12, md: 4 }}>
+                  <Card variant="outlined" sx={{ height: '100%' }}>
+                    <CardContent>
+                      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5 }}>
+                        2. TCP Port 443
+                      </Typography>
+                      {(diagRes.ips || []).length === 0 ? (
+                        <Typography variant="body2" color="text.secondary">
+                          No IPs available to test.
+                        </Typography>
+                      ) : (
+                        <Stack spacing={0.75}>
+                          {diagRes.ips.map((ip) => (
+                            <Stack key={ip.ip} direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+                              <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+                                {ip.ip}
+                              </Typography>
+                              <Chip
+                                size="small"
+                                variant="outlined"
+                                icon={ip.tcpOk ? <CheckCircleIcon /> : <ErrorOutlineIcon />}
+                                color={ip.tcpOk ? 'success' : 'error'}
+                                label={ip.tcpOk ? `${ip.connectMs} ms` : ip.error || 'SYN dropped'}
+                              />
+                            </Stack>
+                          ))}
+                        </Stack>
+                      )}
+                    </CardContent>
+                  </Card>
+                </Grid>
+
+                {/* 3. HTTPS & TLS */}
+                <Grid size={{ xs: 12, md: 4 }}>
+                  <Card variant="outlined" sx={{ height: '100%' }}>
+                    <CardContent>
+                      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5 }}>
+                        3. HTTPS & TLS
+                      </Typography>
+                      {!diagRes.https ? (
+                        <Typography variant="body2" color="text.secondary">
+                          Skipped (no IP accepted TCP 443).
+                        </Typography>
+                      ) : (
+                        <Stack spacing={1}>
+                          <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap' }} useFlexGap>
+                            {diagRes.https.ok ? (
+                              <Chip size="small" color="success" label={`HTTP ${diagRes.https.httpCode}`} />
+                            ) : (
+                              <Chip size="small" color="error" label={diagRes.https.error || 'Failed'} />
+                            )}
+                            {diagRes.https.tlsVersion && <Chip size="small" variant="outlined" label={`TLS ${diagRes.https.tlsVersion}`} />}
+                            {diagRes.https.cfChallenge && <Chip size="small" color="warning" label="CF Challenge" />}
+                          </Stack>
+
+                          <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                            Connect: <strong>{diagRes.https.connectMs}ms</strong> · TLS: <strong>{diagRes.https.tlsMs}ms</strong> · Total: <strong>{diagRes.https.totalMs}ms</strong>
+                          </Typography>
+
+                          {diagRes.https.server && (
+                            <Typography variant="body2" color="text.secondary">
+                              Server: <strong>{diagRes.https.server}</strong>
+                            </Typography>
+                          )}
+
+                          {diagRes.https.title && (
+                            <Typography variant="body2" sx={{ wordBreak: 'break-word' }}>
+                              Title: <em>{diagRes.https.title}</em>
+                            </Typography>
+                          )}
+
+                          {diagRes.https.tls12Ok !== undefined && (
+                            <Chip
+                              size="small"
+                              variant="outlined"
+                              color={diagRes.https.tls12Ok ? 'success' : 'error'}
+                              label={
+                                diagRes.https.tls12Ok
+                                  ? `TLS 1.2 worked · HTTP ${diagRes.https.tls12Code} (${diagRes.https.tls12Ms}ms)`
+                                  : 'TLS 1.2 retry also failed'
+                              }
+                            />
+                          )}
+                        </Stack>
+                      )}
+                    </CardContent>
+                  </Card>
+                </Grid>
+              </Grid>
+
+              {/* Alternate Cloudflare Edge IPs */}
+              {(diagRes.cfCandidates || []).length > 0 && (
+                <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
+                  <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                      Working alternate Cloudflare IPs
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      In AdGuard Home go to <strong>Filters → DNS rewrites</strong> and add <code>{diagRes.domain}</code> → one of the IPs below.
+                    </Typography>
+                  </Box>
+                  <TableContainer>
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>IP Address</TableCell>
+                          <TableCell>HTTP</TableCell>
+                          <TableCell>Latency</TableCell>
+                          <TableCell>Page Title</TableCell>
+                          <TableCell align="right">Copy</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {diagRes.cfCandidates.map((c) => (
+                          <TableRow key={c.ip} hover>
+                            <TableCell sx={{ fontFamily: 'monospace', fontWeight: 600 }}>{c.ip}</TableCell>
+                            <TableCell>
+                              <Chip size="small" color="success" variant="outlined" label={`${c.httpCode}`} />
+                            </TableCell>
+                            <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>{c.ms} ms</TableCell>
+                            <TableCell>{c.title || '—'}</TableCell>
+                            <TableCell align="right">
+                              <Button size="small" startIcon={<ContentCopyIcon />} onClick={() => copyText(c.ip, `Copied ${c.ip}`)}>
+                                Copy IP
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                </Paper>
+              )}
+
+              {/* Collapsible raw technical summary */}
+              <Box>
+                <Button
+                  size="small"
+                  color="inherit"
+                  endIcon={showRaw ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+                  onClick={() => setShowRaw((v) => !v)}
+                >
+                  {showRaw ? 'Hide technical summary' : 'Show technical summary'}
+                </Button>
+                <Collapse in={showRaw}>
+                  <Box sx={{ mt: 1 }}>
+                    <Mono>{diagRes.rawSummary}</Mono>
+                  </Box>
+                </Collapse>
+              </Box>
+            </>
+          )}
+        </Stack>
       )}
     </Stack>
   )

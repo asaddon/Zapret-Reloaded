@@ -98,6 +98,7 @@ func serve() error {
 	mux.HandleFunc("POST /api/strategy/test", s.auth(s.testStrategy))
 
 	mux.HandleFunc("POST /api/check", s.auth(s.check))
+	mux.HandleFunc("POST /api/diagnose", s.auth(s.postDiagnose))
 	mux.HandleFunc("GET /api/logs", s.auth(s.logs))
 	mux.HandleFunc("DELETE /api/logs", s.auth(s.clearLogs))
 	mux.HandleFunc("GET /api/update", s.auth(s.getUpdate))
@@ -754,6 +755,22 @@ func (s *server) check(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := run(120*time.Second, "sh", p("site-check.sh"), strings.TrimSpace(req.Domain))
 	writeJSON(w, map[string]any{"ok": err == nil, "output": out})
+}
+
+func (s *server) postDiagnose(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Domain string `json:"domain"`
+	}
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	res, err := diagnoseSite(r.Context(), req.Domain)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, res)
 }
 
 const syslogOffsetFile = "/tmp/zapret-reloaded-syslog.offset"
