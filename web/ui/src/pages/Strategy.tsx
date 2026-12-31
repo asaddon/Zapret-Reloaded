@@ -15,7 +15,7 @@ import PlayIcon from '@mui/icons-material/PlayArrowRounded'
 import CodeIcon from '@mui/icons-material/CodeRounded'
 import AddIcon from '@mui/icons-material/AddCircleOutlineRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, Candidate, Preset, PresetResult, ProbeResult, QuickScanState, ScanState, SiteResult, Status } from '../api'
+import { api, Candidate, describeStrategy, Preset, PresetResult, ProbeResult, QuickScanState, ScanState, SiteResult, Status } from '../api'
 import { LogBox, Mono, toast } from '../components'
 
 interface StubbornResp {
@@ -23,39 +23,6 @@ interface StubbornResp {
   content: string
   strategy: string
   defaultStrategy: string
-}
-
-function describeStrategy(raw: string): string {
-  const parts: string[] = []
-  if (/--lua-desync=wssize_fixer/.test(raw)) parts.push('Window shrink (fixer)')
-  else if (/--lua-desync=wssize/.test(raw)) parts.push('Window shrink')
-  if (/--lua-desync=syndata/.test(raw)) parts.push('Syndata')
-  if (/--lua-desync=fake/.test(raw)) parts.push('Fake packet')
-  if (/--lua-desync=hostfakesplit/.test(raw)) parts.push('Host fake split')
-  if (/--lua-desync=multidisorder/.test(raw)) parts.push('Out-of-order split')
-  if (/--lua-desync=multisplit/.test(raw)) parts.push('Split')
-  if (/--lua-desync=fakedsplit/.test(raw)) parts.push('Fake split')
-  if (/--lua-desync=tcpseg/.test(raw)) parts.push('TCP segment')
-  if (/--lua-desync=oob/.test(raw)) parts.push('OOB urgent')
-  const tags: string[] = []
-  const pos = raw.match(/pos=([^:\s]+)/)
-  if (pos) tags.push(`pos ${pos[1]}`)
-  if (/padencap/.test(raw)) tags.push('padencap overlap')
-  else if (/seqovl_pattern=fake_default_tls/.test(raw)) tags.push('fake TLS overlap')
-  else if (/seqovl/.test(raw)) tags.push('overlap')
-  const sni = raw.match(/sni=([^,:\s]+)/)
-  const synBlob = raw.match(/--lua-desync=syndata:blob=(0x[0-9a-fA-F]+)/)
-  if (sni) tags.push(`sni=${sni[1]}`)
-  else if (synBlob) tags.push(synBlob[1])
-  if (/badsum/.test(raw)) tags.push('bad checksum')
-  if (/tcp_md5/.test(raw)) tags.push('TCP MD5')
-  if (/blob=0x00000000/.test(raw)) tags.push('zero fake')
-  if (/--lua-desync=send/.test(raw)) tags.push('+ extra send')
-  const ttl = raw.match(/ip_ttl=(\d+)/)
-  if (ttl) tags.push(`TTL ${ttl[1]}`)
-  if (/ip_autottl/.test(raw)) tags.push('auto-TTL')
-  const base = parts.length ? parts.join(' + ') : 'Custom strategy'
-  return tags.length ? `${base} (${tags.join(', ')})` : base
 }
 
 function sanitySummary(res?: PresetResult): { passed: number; total: number; avgMs: number } | null {
@@ -617,6 +584,11 @@ export default function Strategy() {
   const allOk = applyResults?.res.every((r) => r.ok)
   const anyOk = applyResults?.res.some((r) => r.ok)
   const stubbornCount = st.data?.stubbornCount ?? 0
+  const stubbornStrat = st.data?.stubbornStrategy || stubborn.data?.strategy || ''
+  const stubbornPreset = useMemo(
+    () => (stubbornStrat ? presets.data?.find((p) => p.strategy === stubbornStrat) || null : null),
+    [presets.data, stubbornStrat],
+  )
   const deepLabel = ds?.running || db?.running
     ? 'Deep Scan · Running'
     : ds?.candidates?.length
@@ -628,7 +600,7 @@ export default function Strategy() {
       {/* Compact active strategy header */}
       <Paper variant="outlined" sx={{ p: 2.5 }}>
         <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
-          <Box sx={{ minWidth: 0 }}>
+          <Box sx={{ minWidth: 0, flex: 1 }}>
             <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.4 }}>
               Active strategy
             </Typography>
@@ -637,20 +609,33 @@ export default function Strategy() {
                 {matchedPreset ? matchedPreset.name : 'Custom strategy'}
               </Typography>
               <Chip size="small" color="primary" label="Active" />
-              {stubbornCount > 0 && (
+            </Stack>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+              {matchedPreset ? matchedPreset.description : describeStrategy(current)}
+            </Typography>
+            {stubbornCount > 0 && (
+              <Stack
+                direction="row"
+                spacing={1}
+                sx={{ mt: 1.5, pt: 1.25, borderTop: 1, borderColor: 'divider', alignItems: 'center', flexWrap: 'wrap' }}
+                useFlexGap
+              >
+                <Typography variant="body2" color="text.secondary">
+                  Stubborn ({stubbornCount} {stubbornCount === 1 ? 'site' : 'sites'}):
+                </Typography>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                  {stubbornPreset ? stubbornPreset.name : stubbornStrat ? describeStrategy(stubbornStrat) : 'Window shrink'}
+                </Typography>
                 <Chip
                   size="small"
                   color="info"
                   variant="outlined"
                   clickable
-                  label={`+ ${stubbornCount} stubborn ${stubbornCount === 1 ? 'site' : 'sites'}`}
+                  label="Multi-profile"
                   onClick={() => (window.location.hash = 'settings')}
                 />
-              )}
-            </Stack>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              {matchedPreset ? matchedPreset.description : describeStrategy(current)}
-            </Typography>
+              </Stack>
+            )}
           </Box>
           <Button
             size="small"
@@ -663,9 +648,26 @@ export default function Strategy() {
           </Button>
         </Stack>
         <Collapse in={showCurrentFlags}>
-          <Box sx={{ mt: 1.5 }}>
-            <Mono>{current || '…'}</Mono>
-          </Box>
+          <Stack spacing={1.25} sx={{ mt: 1.5 }}>
+            {stubbornCount > 0 && stubbornStrat ? (
+              <>
+                <Box>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+                    Main
+                  </Typography>
+                  <Mono>{current || '…'}</Mono>
+                </Box>
+                <Box>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+                    Stubborn ({stubbornCount} {stubbornCount === 1 ? 'site' : 'sites'})
+                  </Typography>
+                  <Mono>{stubbornStrat}</Mono>
+                </Box>
+              </>
+            ) : (
+              <Mono>{current || '…'}</Mono>
+            )}
+          </Stack>
         </Collapse>
       </Paper>
 

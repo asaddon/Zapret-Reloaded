@@ -202,22 +202,23 @@ type ruleCounter struct {
 }
 
 type status struct {
-	Version       string            `json:"version"`
-	WebVersion    string            `json:"webVersion"`
-	Running       bool              `json:"running"`
-	Pid           int               `json:"pid"`
-	UptimeSec     int64             `json:"uptimeSec"`
-	RSSKB         int64             `json:"rssKB"`
-	Autostart     bool              `json:"autostart"`
-	WanIf         string            `json:"wanIf"`
-	Queue         string            `json:"queue"`
-	Rules         []ruleCounter     `json:"rules"`
-	Strategy      string            `json:"strategy"`
-	StubbornCount int               `json:"stubbornCount"`
-	Scope         string            `json:"scope"`
-	ScanRunning   bool              `json:"scanRunning"`
-	Router        map[string]string `json:"router"`
-	Config        map[string]string `json:"config"`
+	Version          string            `json:"version"`
+	WebVersion       string            `json:"webVersion"`
+	Running          bool              `json:"running"`
+	Pid              int               `json:"pid"`
+	UptimeSec        int64             `json:"uptimeSec"`
+	RSSKB            int64             `json:"rssKB"`
+	Autostart        bool              `json:"autostart"`
+	WanIf            string            `json:"wanIf"`
+	Queue            string            `json:"queue"`
+	Rules            []ruleCounter     `json:"rules"`
+	Strategy         string            `json:"strategy"`
+	StubbornCount    int               `json:"stubbornCount"`
+	StubbornStrategy string            `json:"stubbornStrategy,omitempty"`
+	Scope            string            `json:"scope"`
+	ScanRunning      bool              `json:"scanRunning"`
+	Router           map[string]string `json:"router"`
+	Config           map[string]string `json:"config"`
 }
 
 func nvram(k string) string {
@@ -264,6 +265,12 @@ func getStatus() (status, error) {
 			if l != "" && !strings.HasPrefix(l, "#") {
 				s.StubbornCount++
 			}
+		}
+	}
+	if s.StubbornCount > 0 {
+		s.StubbornStrategy = c["STUBBORN_STRATEGY"]
+		if s.StubbornStrategy == "" {
+			s.StubbornStrategy = defaultStubbornStrategy
 		}
 	}
 	s.Router = map[string]string{"model": nvram("productid"), "firmware": nvram("buildno"), "lan": nvram("lan_ipaddr")}

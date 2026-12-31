@@ -47,6 +47,7 @@ export interface Status {
   rules: RuleCounter[] | null
   strategy: string
   stubbornCount?: number
+  stubbornStrategy?: string
   scope: string
   scanRunning: boolean
   router: Record<string, string>
@@ -137,4 +138,37 @@ export function fmtDuration(s: number): string {
   if (d) return `${d}d ${h}h`
   if (h) return `${h}h ${m}m`
   return `${m}m ${s % 60}s`
+}
+
+export function describeStrategy(raw: string): string {
+  const parts: string[] = []
+  if (/--lua-desync=wssize_fixer/.test(raw)) parts.push('Window shrink (fixer)')
+  else if (/--lua-desync=wssize/.test(raw)) parts.push('Window shrink')
+  if (/--lua-desync=syndata/.test(raw)) parts.push('Syndata')
+  if (/--lua-desync=fake/.test(raw)) parts.push('Fake packet')
+  if (/--lua-desync=hostfakesplit/.test(raw)) parts.push('Host fake split')
+  if (/--lua-desync=multidisorder/.test(raw)) parts.push('Out-of-order split')
+  if (/--lua-desync=multisplit/.test(raw)) parts.push('Split')
+  if (/--lua-desync=fakedsplit/.test(raw)) parts.push('Fake split')
+  if (/--lua-desync=tcpseg/.test(raw)) parts.push('TCP segment')
+  if (/--lua-desync=oob/.test(raw)) parts.push('OOB urgent')
+  const tags: string[] = []
+  const pos = raw.match(/pos=([^:\s]+)/)
+  if (pos) tags.push(`pos ${pos[1]}`)
+  if (/padencap/.test(raw)) tags.push('padencap overlap')
+  else if (/seqovl_pattern=fake_default_tls/.test(raw)) tags.push('fake TLS overlap')
+  else if (/seqovl/.test(raw)) tags.push('overlap')
+  const sni = raw.match(/sni=([^,:\s]+)/)
+  const synBlob = raw.match(/--lua-desync=syndata:blob=(0x[0-9a-fA-F]+)/)
+  if (sni) tags.push(`sni=${sni[1]}`)
+  else if (synBlob) tags.push(synBlob[1])
+  if (/badsum/.test(raw)) tags.push('bad checksum')
+  if (/tcp_md5/.test(raw)) tags.push('TCP MD5')
+  if (/blob=0x00000000/.test(raw)) tags.push('zero fake')
+  if (/--lua-desync=send/.test(raw)) tags.push('+ extra send')
+  const ttl = raw.match(/ip_ttl=(\d+)/)
+  if (ttl) tags.push(`TTL ${ttl[1]}`)
+  if (/ip_autottl/.test(raw)) tags.push('auto-TTL')
+  const base = parts.length ? parts.join(' + ') : 'Custom strategy'
+  return tags.length ? `${base} (${tags.join(', ')})` : base
 }

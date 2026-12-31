@@ -7,7 +7,7 @@ import StopIcon from '@mui/icons-material/StopRounded'
 import RestartIcon from '@mui/icons-material/RestartAltRounded'
 import CodeIcon from '@mui/icons-material/CodeRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, fmtBytes, fmtDuration, Preset, Status } from '../api'
+import { api, describeStrategy, fmtBytes, fmtDuration, Preset, Status } from '../api'
 import { Mono, Section, StateChip, toast } from '../components'
 
 function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
@@ -57,6 +57,9 @@ export default function Dashboard() {
   const inn = s.rules?.find((r) => r.chain === 'ZAPRET_RELOADED_IN')
 
   const activePreset = presets.data?.find((p) => p.strategy === s.strategy)
+  const stubbornCount = s.stubbornCount ?? 0
+  const stubbornStrat = s.stubbornStrategy || ''
+  const stubbornPreset = stubbornStrat ? presets.data?.find((p) => p.strategy === stubbornStrat) : undefined
 
   return (
     <Stack spacing={3}>
@@ -140,19 +143,53 @@ export default function Dashboard() {
           <Typography variant="h6" sx={{ fontWeight: 600 }}>
             {activePreset ? activePreset.name : 'Custom strategy'}
           </Typography>
-          {(s.stubbornCount ?? 0) > 0 && (
+          {stubbornCount > 0 && (
             <Chip
               size="small"
               color="info"
               variant="outlined"
-              label={`+ ${s.stubbornCount} stubborn ${s.stubbornCount === 1 ? 'site' : 'sites'} (multi-profile)`}
+              clickable
+              label={`+ ${stubbornCount} stubborn ${stubbornCount === 1 ? 'site' : 'sites'} (multi-profile)`}
+              onClick={() => (window.location.hash = 'settings')}
             />
           )}
         </Stack>
+        {stubbornCount > 0 && stubbornStrat && (
+          <Stack
+            direction="row"
+            spacing={1}
+            sx={{ mt: 1.25, pt: 1.25, borderTop: 1, borderColor: 'divider', alignItems: 'center', flexWrap: 'wrap' }}
+            useFlexGap
+          >
+            <Typography variant="body2" color="text.secondary">
+              Stubborn ({stubbornCount} {stubbornCount === 1 ? 'site' : 'sites'}):
+            </Typography>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              {stubbornPreset ? stubbornPreset.name : describeStrategy(stubbornStrat)}
+            </Typography>
+          </Stack>
+        )}
         <Collapse in={showFlags}>
-          <Box sx={{ mt: 1.5 }}>
-            <Mono>{s.strategy}</Mono>
-          </Box>
+          <Stack spacing={1.25} sx={{ mt: 1.5 }}>
+            {stubbornCount > 0 && stubbornStrat ? (
+              <>
+                <Box>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+                    Main
+                  </Typography>
+                  <Mono>{s.strategy}</Mono>
+                </Box>
+                <Box>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+                    Stubborn ({stubbornCount} {stubbornCount === 1 ? 'site' : 'sites'})
+                  </Typography>
+                  <Mono>{stubbornStrat}</Mono>
+                </Box>
+              </>
+            ) : (
+              <Mono>{s.strategy}</Mono>
+            )}
+          </Stack>
         </Collapse>
       </Section>
     </Stack>
