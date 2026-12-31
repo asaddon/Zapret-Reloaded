@@ -50,9 +50,6 @@ type trafficResp struct {
 
 func loadDeviceMap() map[string]string {
 	m := map[string]string{}
-	if lan := nvram("lan_ipaddr"); lan != "" {
-		m[lan] = "Router"
-	}
 	if b, err := os.ReadFile("/etc/hosts"); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
 			f := strings.Fields(strings.SplitN(l, "#", 2)[0])
@@ -66,6 +63,26 @@ func loadDeviceMap() map[string]string {
 			f := strings.Fields(l)
 			if len(f) >= 4 && f[3] != "*" && f[3] != "" {
 				m[f[2]] = f[3]
+			}
+		}
+	}
+	if lan := nvram("lan_ipaddr"); lan != "" {
+		m[lan] = "Router"
+	}
+	if wan := nvram("wan0_ipaddr"); wan != "" {
+		m[wan] = "Router"
+	}
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if v4 := ip.To4(); v4 != nil && !v4.IsLoopback() {
+				m[v4.String()] = "Router"
 			}
 		}
 	}
@@ -84,7 +101,9 @@ var (
 func findAGHQueryLog() string {
 	for _, pth := range []string{
 		"/opt/etc/AdGuardHome/data/querylog.json",
+		"/opt/etc/AdGuardHome/data/querylog.json.1",
 		"/jffs/addons/AdGuardHome.d/data/querylog.json",
+		"/jffs/addons/AdGuardHome.d/data/querylog.json.1",
 	} {
 		if _, err := os.Stat(pth); err == nil {
 			return pth
