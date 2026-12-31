@@ -110,6 +110,13 @@ var strategyPresets = []strategyPreset{
 	},
 	// Advanced / stubborn-site presets (window-shrink and SYN-data)
 	{
+		ID:          "wssize-fixer-disorder",
+		Name:        "Window Shrink Fixer + SNI Overlap",
+		Description: "Shrinks the TCP handshake window (wsize=2) for stubborn TLS 1.2 sites, then restores full TCP window speed for downloads. Fastest & most reliable single-profile stubborn preset.",
+		Strategy:    "--lua-desync=wssize_fixer:wsize=2:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3 --payload=http_req --lua-desync=multidisorder:pos=midsld",
+		Advanced:    true,
+	},
+	{
 		ID:          "wssize-disorder-sniext4",
 		Name:        "Window Shrink + SNI Overlap Disorder",
 		Description: "Shrinks the TCP handshake window to fragment TLS 1.2 certificates with overlapping out-of-order segments. Fast on normal sites and beats stubborn TLS 1.2 blocks.",

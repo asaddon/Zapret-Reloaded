@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Alert, Box, Button, FormControlLabel, Grid, LinearProgress, Stack, Switch, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, Collapse, FormControlLabel, Grid, LinearProgress, Stack, Switch, TextField, Typography } from '@mui/material'
+import CodeIcon from '@mui/icons-material/CodeRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api'
 import { Section, toast } from '../components'
@@ -16,8 +17,15 @@ export default function Settings() {
   const qc = useQueryClient()
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api<Record<string, string>>('/settings') })
   const hosts = useQuery({ queryKey: ['hostlist'], queryFn: () => api<{ path: string; content: string }>('/hostlist') })
+  const stubborn = useQuery({
+    queryKey: ['stubborn'],
+    queryFn: () => api<{ path: string; content: string; strategy: string; defaultStrategy: string }>('/stubborn'),
+  })
   const [vals, setVals] = useState<Record<string, string>>({})
   const [hostText, setHostText] = useState('')
+  const [stubText, setStubText] = useState('')
+  const [stubStrat, setStubStrat] = useState('')
+  const [showStubFlags, setShowStubFlags] = useState(false)
   const [restart, setRestart] = useState(true)
   const [busy, setBusy] = useState(false)
 
@@ -27,6 +35,12 @@ export default function Settings() {
   useEffect(() => {
     if (hosts.data) setHostText(hosts.data.content)
   }, [hosts.data])
+  useEffect(() => {
+    if (stubborn.data) {
+      setStubText(stubborn.data.content)
+      setStubStrat(stubborn.data.strategy)
+    }
+  }, [stubborn.data])
 
   const changed = settings.data ? fields.filter((f) => (vals[f.key] ?? '') !== (settings.data[f.key] ?? '')) : []
 
@@ -51,6 +65,32 @@ export default function Settings() {
       const r = await api<{ lines: number }>('/hostlist', 'PUT', { content: hostText, restart })
       toast(`Exclude list saved (${r.lines} entries)`)
       qc.invalidateQueries({ queryKey: ['hostlist'] })
+    } catch (e: any) {
+      toast(e.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const stubDirty =
+    stubText !== (stubborn.data?.content ?? '') ||
+    stubStrat.trim() !== (stubborn.data?.strategy ?? '').trim()
+  const stubEntries = stubText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#')).length
+
+  const saveStubborn = async () => {
+    setBusy(true)
+    try {
+      const r = await api<{ lines: number }>('/stubborn', 'PUT', {
+        content: stubText,
+        strategy: stubStrat.trim(),
+        restart,
+      })
+      toast(r.lines > 0 ? `Stubborn list saved (${r.lines} entries, multi-profile active)` : 'Stubborn list cleared (single-profile mode)')
+      qc.invalidateQueries({ queryKey: ['stubborn'] })
+      qc.invalidateQueries({ queryKey: ['status'] })
     } catch (e: any) {
       toast(e.message, 'error')
     } finally {
@@ -87,6 +127,63 @@ export default function Settings() {
             Save{changed.length ? ` (${changed.length})` : ''}
           </Button>
         </Box>
+      </Section>
+
+      <Section
+        title="Stubborn sites (Multi-profile)"
+        subtitle={
+          <>
+            Domains routed through a heavier window-shrink strategy so your fast main strategy stays untouched for everything else · <code>{stubborn.data?.path}</code>
+          </>
+        }
+        action={
+          <Button size="small" startIcon={<CodeIcon />} onClick={() => setShowStubFlags((v) => !v)}>
+            {showStubFlags ? 'Hide flags' : 'Strategy flags'}
+          </Button>
+        }
+      >
+        <TextField
+          multiline
+          minRows={4}
+          maxRows={14}
+          value={stubText}
+          onChange={(e) => setStubText(e.target.value)}
+          fullWidth
+          placeholder={'paradisehill.cc'}
+          slotProps={{ input: { sx: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 13 } } }}
+        />
+        <Collapse in={showStubFlags}>
+          <Stack spacing={1} sx={{ mt: 2 }}>
+            <TextField
+              label="Stubborn-site strategy flags"
+              multiline
+              minRows={2}
+              value={stubStrat}
+              onChange={(e) => setStubStrat(e.target.value)}
+              fullWidth
+              slotProps={{ input: { sx: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 13 } } }}
+            />
+            <Box>
+              <Button
+                size="small"
+                disabled={!stubborn.data?.defaultStrategy || stubStrat === stubborn.data?.defaultStrategy}
+                onClick={() => setStubStrat(stubborn.data?.defaultStrategy ?? '')}
+              >
+                Reset to default
+              </Button>
+            </Box>
+          </Stack>
+        </Collapse>
+        <Stack direction="row" spacing={2} sx={{ mt: 2, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+          <Button variant="contained" disabled={busy || !stubDirty} onClick={saveStubborn}>
+            Save stubborn list
+          </Button>
+          <Typography variant="body2" color="text.secondary">
+            {stubEntries > 0
+              ? `${stubEntries} ${stubEntries === 1 ? 'entry' : 'entries'} · multi-profile active`
+              : '0 entries · multi-profile off'}
+          </Typography>
+        </Stack>
       </Section>
 
       <Section title="Excluded sites" subtitle={<>Hostnames that are never touched, one per line · <code>{hosts.data?.path}</code></>}>

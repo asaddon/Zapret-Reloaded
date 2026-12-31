@@ -46,6 +46,7 @@ export interface Status {
   queue: string
   rules: RuleCounter[] | null
   strategy: string
+  stubbornCount?: number
   scope: string
   scanRunning: boolean
   router: Record<string, string>

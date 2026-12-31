@@ -33,6 +33,9 @@ PKT_OUT=8
 PKT_IN=8
 # hostnames that must never be touched (one per line), optional
 HOSTLIST_EXCLUDE="$ADDON_DIR/hosts-exclude.txt"
+# stubborn sites (one hostname per line) handled by a heavier profile so normal browsing stays fast
+HOSTLIST_STUBBORN="$ADDON_DIR/hosts-stubborn.txt"
+STUBBORN_STRATEGY='--lua-desync=wssize_fixer:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3'
 # test mode: set to an IP (router WAN IP for router-local traffic, or a LAN client IP) to desync ONLY traffic from/to it.
 # rules are then inserted BEFORE other bypass rules so they take effect.
 # empty = whole network, rules appended
@@ -49,6 +52,8 @@ load_config()
 	[ -f "$CONFIG" ] || write_default_config
 	. "$CONFIG"
 	[ -z "$STRATEGY" ] && [ -n "$NFQWS2_STRATEGY" ] && STRATEGY="$NFQWS2_STRATEGY"
+	[ -n "$HOSTLIST_STUBBORN" ] || HOSTLIST_STUBBORN="$ADDON_DIR/hosts-stubborn.txt"
+	[ -n "$STUBBORN_STRATEGY" ] || STUBBORN_STRATEGY="--lua-desync=wssize_fixer:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3"
 	ENGINE="$ZAPRET_DIR/zapret-reloaded"
 	[ -x "$ENGINE" ] || ENGINE="$ZAPRET_DIR/nfq2/nfqws2"
 	if [ -z "$WAN_IF" ]; then
@@ -112,14 +117,28 @@ daemon_start()
 	[ -x "$ENGINE" ] || { log "engine binary not found under $ZAPRET_DIR"; return 1; }
 	local excl=
 	[ -s "$HOSTLIST_EXCLUDE" ] && excl="--hostlist-exclude=$HOSTLIST_EXCLUDE"
+	local has_stubborn=0
+	if [ -s "$HOSTLIST_STUBBORN" ] && awk '!/^[[:space:]]*(#|$)/ { f=1; exit } END { exit !f }' "$HOSTLIST_STUBBORN" 2>/dev/null; then
+		has_stubborn=1
+	fi
 	# STRATEGY is intentionally word-split (globbing off so * ? [ stay literal)
 	set -f
-	# shellcheck disable=SC2086
-	"$ENGINE" --daemon --pidfile="$PIDFILE" --uid=1:1 --chdir=/tmp \
-		--qnum="$QNUM" --fwmark="$DESYNC_MARK" \
-		--lua-init=@"$ZAPRET_DIR/lua/zapret-lib.lua" \
-		--lua-init=@"$ZAPRET_DIR/lua/zapret-antidpi.lua" \
-		$excl $STRATEGY
+	if [ "$has_stubborn" = 1 ]; then
+		# shellcheck disable=SC2086
+		"$ENGINE" --daemon --pidfile="$PIDFILE" --uid=1:1 --chdir=/tmp \
+			--qnum="$QNUM" --fwmark="$DESYNC_MARK" \
+			--lua-init=@"$ZAPRET_DIR/lua/zapret-lib.lua" \
+			--lua-init=@"$ZAPRET_DIR/lua/zapret-antidpi.lua" \
+			--filter-l7=tls --hostlist="$HOSTLIST_STUBBORN" $excl $STUBBORN_STRATEGY \
+			--new $excl $STRATEGY
+	else
+		# shellcheck disable=SC2086
+		"$ENGINE" --daemon --pidfile="$PIDFILE" --uid=1:1 --chdir=/tmp \
+			--qnum="$QNUM" --fwmark="$DESYNC_MARK" \
+			--lua-init=@"$ZAPRET_DIR/lua/zapret-lib.lua" \
+			--lua-init=@"$ZAPRET_DIR/lua/zapret-antidpi.lua" \
+			$excl $STRATEGY
+	fi
 	local rc=$?
 	set +f
 	return $rc

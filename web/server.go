@@ -49,6 +49,8 @@ func serve() error {
 	mux.HandleFunc("PUT /api/settings", s.auth(s.putSettings))
 	mux.HandleFunc("GET /api/hostlist", s.auth(s.getHostlist))
 	mux.HandleFunc("PUT /api/hostlist", s.auth(s.putHostlist))
+	mux.HandleFunc("GET /api/stubborn", s.auth(s.getStubborn))
+	mux.HandleFunc("PUT /api/stubborn", s.auth(s.putStubborn))
 
 	mux.HandleFunc("GET /api/presets", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, strategyPresets) }))
 	mux.HandleFunc("GET /api/quickscan", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.qs.State()) }))
@@ -396,6 +398,102 @@ func (s *server) putHostlist(w http.ResponseWriter, r *http.Request) {
 		out, _ = serviceAction("restart")
 	}
 	writeJSON(w, map[string]any{"ok": true, "lines": len(clean), "output": out})
+}
+
+func stubbornHostlistPath() (string, error) {
+	c, err := readConfig()
+	if err != nil {
+		return "", err
+	}
+	pth := c["HOSTLIST_STUBBORN"]
+	if pth == "" {
+		pth = p("hosts-stubborn.txt")
+	}
+	return pth, nil
+}
+
+func (s *server) getStubborn(w http.ResponseWriter, r *http.Request) {
+	c, err := readConfig()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	pth := c["HOSTLIST_STUBBORN"]
+	if pth == "" {
+		pth = p("hosts-stubborn.txt")
+	}
+	strat := c["STUBBORN_STRATEGY"]
+	if strat == "" {
+		strat = defaultStubbornStrategy
+	}
+	b, _ := os.ReadFile(pth)
+	writeJSON(w, map[string]string{
+		"path":            pth,
+		"content":         string(b),
+		"strategy":        strat,
+		"defaultStrategy": defaultStubbornStrategy,
+	})
+}
+
+func (s *server) putStubborn(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Content  string `json:"content"`
+		Strategy string `json:"strategy"`
+		Restart  bool   `json:"restart"`
+	}
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	pth, err := stubbornHostlistPath()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var clean []string
+	count := 0
+	for _, l := range strings.Split(strings.ReplaceAll(req.Content, "\r", ""), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			clean = append(clean, l)
+			if !strings.HasPrefix(l, "#") {
+				count++
+			}
+		}
+	}
+	if strat := strings.TrimSpace(req.Strategy); strat != "" {
+		vals := map[string]string{"STUBBORN_STRATEGY": strat}
+		if err := validateSettings(vals); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		configMu.Lock()
+		_ = backupConfig()
+		err := setConfig(vals)
+		if err != nil {
+			_ = restoreConfig()
+		}
+		configMu.Unlock()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	data := strings.Join(clean, "\n")
+	if data != "" {
+		data += "\n"
+	}
+	if b, err := os.ReadFile(pth); err == nil {
+		_ = os.WriteFile(pth+".prev", b, 0644)
+	}
+	if err := os.WriteFile(pth, []byte(data), 0644); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := ""
+	if req.Restart {
+		out, _ = serviceAction("restart")
+	}
+	writeJSON(w, map[string]any{"ok": true, "lines": count, "output": out})
 }
 
 func (s *server) postQuickScan(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  Alert, Box, Button, Card, CardContent, Collapse, Grid, LinearProgress, Stack, Typography,
+  Alert, Box, Button, Card, CardContent, Chip, Collapse, Grid, LinearProgress, Stack, Typography,
 } from '@mui/material'
 import PlayIcon from '@mui/icons-material/PlayArrowRounded'
 import StopIcon from '@mui/icons-material/StopRounded'
@@ -136,9 +136,19 @@ export default function Dashboard() {
           </Button>
         }
       >
-        <Typography variant="h6" sx={{ fontWeight: 600 }}>
-          {activePreset ? activePreset.name : 'Custom strategy'}
-        </Typography>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+          <Typography variant="h6" sx={{ fontWeight: 600 }}>
+            {activePreset ? activePreset.name : 'Custom strategy'}
+          </Typography>
+          {(s.stubbornCount ?? 0) > 0 && (
+            <Chip
+              size="small"
+              color="info"
+              variant="outlined"
+              label={`+ ${s.stubbornCount} stubborn ${s.stubbornCount === 1 ? 'site' : 'sites'} (multi-profile)`}
+            />
+          )}
+        </Stack>
         <Collapse in={showFlags}>
           <Box sx={{ mt: 1.5 }}>
             <Mono>{s.strategy}</Mono>

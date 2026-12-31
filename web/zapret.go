@@ -71,7 +71,9 @@ func detached(logPath string, env []string, name string, args ...string) (int, e
 
 // ---------------- config (a sourced shell file) ----------------
 
-var configKeys = []string{"ZAPRET_DIR", "QNUM", "DESYNC_MARK", "WAN_IF", "PORTS_TCP", "PKT_OUT", "PKT_IN", "HOSTLIST_EXCLUDE", "SCOPE_IP", "STRATEGY"}
+const defaultStubbornStrategy = "--lua-desync=wssize_fixer:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3"
+
+var configKeys = []string{"ZAPRET_DIR", "QNUM", "DESYNC_MARK", "WAN_IF", "PORTS_TCP", "PKT_OUT", "PKT_IN", "HOSTLIST_EXCLUDE", "HOSTLIST_STUBBORN", "STUBBORN_STRATEGY", "SCOPE_IP", "STRATEGY"}
 
 // readConfig sources the config with sh so values match what the control script sees
 func readConfig() (map[string]string, error) {
@@ -179,7 +181,7 @@ func validateSettings(v map[string]string) error {
 			ok = reIface.MatchString(val)
 		case "SCOPE_IP":
 			ok = val == "" || reIP.MatchString(val)
-		case "STRATEGY":
+		case "STRATEGY", "STUBBORN_STRATEGY":
 			ok = strings.TrimSpace(val) != "" && !strings.ContainsAny(val, "\n\r") && len(val) < 4000
 		default:
 			return fmt.Errorf("setting %s cannot be changed here", k)
@@ -200,21 +202,22 @@ type ruleCounter struct {
 }
 
 type status struct {
-	Version     string            `json:"version"`
-	WebVersion  string            `json:"webVersion"`
-	Running     bool              `json:"running"`
-	Pid         int               `json:"pid"`
-	UptimeSec   int64             `json:"uptimeSec"`
-	RSSKB       int64             `json:"rssKB"`
-	Autostart   bool              `json:"autostart"`
-	WanIf       string            `json:"wanIf"`
-	Queue       string            `json:"queue"`
-	Rules       []ruleCounter     `json:"rules"`
-	Strategy    string            `json:"strategy"`
-	Scope       string            `json:"scope"`
-	ScanRunning bool              `json:"scanRunning"`
-	Router      map[string]string `json:"router"`
-	Config      map[string]string `json:"config"`
+	Version       string            `json:"version"`
+	WebVersion    string            `json:"webVersion"`
+	Running       bool              `json:"running"`
+	Pid           int               `json:"pid"`
+	UptimeSec     int64             `json:"uptimeSec"`
+	RSSKB         int64             `json:"rssKB"`
+	Autostart     bool              `json:"autostart"`
+	WanIf         string            `json:"wanIf"`
+	Queue         string            `json:"queue"`
+	Rules         []ruleCounter     `json:"rules"`
+	Strategy      string            `json:"strategy"`
+	StubbornCount int               `json:"stubbornCount"`
+	Scope         string            `json:"scope"`
+	ScanRunning   bool              `json:"scanRunning"`
+	Router        map[string]string `json:"router"`
+	Config        map[string]string `json:"config"`
 }
 
 func nvram(k string) string {
@@ -251,6 +254,18 @@ func getStatus() (status, error) {
 	}
 	s.Rules = ruleCounters()
 	_, s.ScanRunning = runningPid(bcPidFile())
+	sp := c["HOSTLIST_STUBBORN"]
+	if sp == "" {
+		sp = p("hosts-stubborn.txt")
+	}
+	if b, err := os.ReadFile(sp); err == nil {
+		for _, l := range strings.Split(strings.ReplaceAll(string(b), "\r", ""), "\n") {
+			l = strings.TrimSpace(l)
+			if l != "" && !strings.HasPrefix(l, "#") {
+				s.StubbornCount++
+			}
+		}
+	}
 	s.Router = map[string]string{"model": nvram("productid"), "firmware": nvram("buildno"), "lan": nvram("lan_ipaddr")}
 	return s, nil
 }

@@ -17,7 +17,8 @@ import { LogBox, Mono, Section, toast } from '../components'
 
 function describeStrategy(raw: string): string {
   const parts: string[] = []
-  if (/--lua-desync=wssize/.test(raw)) parts.push('Window shrink')
+  if (/--lua-desync=wssize_fixer/.test(raw)) parts.push('Window shrink (fixer)')
+  else if (/--lua-desync=wssize/.test(raw)) parts.push('Window shrink')
   if (/--lua-desync=syndata/.test(raw)) parts.push('Syndata')
   if (/--lua-desync=fake/.test(raw)) parts.push('Fake packet')
   if (/--lua-desync=hostfakesplit/.test(raw)) parts.push('Host fake split')
