@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Alert, Box, Button, Card, CardContent, Stack, TextField, Typography } from '@mui/material'
 import ShieldIcon from '@mui/icons-material/ShieldOutlined'
 import { api } from './api'
+import { zrTokens } from './theme'
 
 export default function Login({ onLogin }: { onLogin: () => void }) {
   const [user, setUser] = useState('admin')
@@ -25,14 +26,41 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
 
   return (
     <Box sx={{ display: 'grid', placeItems: 'center', minHeight: '100vh', p: 2 }}>
-      <Card sx={{ width: '100%', maxWidth: 380 }} variant="outlined">
+      <Card
+        variant="outlined"
+        sx={{
+          width: '100%',
+          maxWidth: 390,
+          overflow: 'hidden',
+          boxShadow: '0 8px 40px rgba(158, 28, 96, 0.22)',
+        }}
+      >
+        <Box sx={{ height: 3, background: zrTokens.gradients.topBar }} />
         <CardContent sx={{ p: 4 }}>
           <Stack component="form" onSubmit={submit} spacing={2.5}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-              <ShieldIcon color="primary" fontSize="large" />
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+              <Box
+                sx={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 2.5,
+                  background: zrTokens.gradients.logo,
+                  display: 'grid',
+                  placeItems: 'center',
+                  color: '#1a0e15',
+                  flexShrink: 0,
+                  boxShadow: '0 0 20px rgba(201, 51, 127, 0.35)',
+                }}
+              >
+                <ShieldIcon fontSize="medium" />
+              </Box>
               <Box>
-                <Typography variant="h5" sx={{ fontWeight: 700 }}>Zapret-Reloaded</Typography>
-                <Typography variant="body2" color="text.secondary">Sign in to the dashboard</Typography>
+                <Typography variant="h5" sx={{ fontWeight: 700, lineHeight: 1.15 }}>
+                  Zapret-Reloaded
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Sign in to the dashboard
+                </Typography>
               </Box>
             </Stack>
             {error && <Alert severity="error">{error}</Alert>}

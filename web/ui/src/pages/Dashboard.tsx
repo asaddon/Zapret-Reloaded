@@ -12,12 +12,19 @@ import { Mono, Section, StateChip, toast } from '../components'
 
 function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
   return (
-    <Card variant="outlined" sx={{ height: '100%' }}>
+    <Card
+      variant="outlined"
+      sx={{
+        height: '100%',
+        transition: 'border-color 160ms ease',
+        '&:hover': { borderColor: 'secondary.main' },
+      }}
+    >
       <CardContent>
         <Typography variant="overline" color="text.secondary">
           {label}
         </Typography>
-        <Typography variant="h5" sx={{ fontWeight: 600, wordBreak: 'break-word' }}>
+        <Typography variant="h5" sx={{ fontWeight: 700, wordBreak: 'break-word', fontVariantNumeric: 'tabular-nums' }}>
           {value}
         </Typography>
         {hint && (

@@ -64,17 +64,19 @@ export function Mono({ children, wrap = true }: { children: React.ReactNode; wra
   return (
     <Box
       component="code"
-      sx={{
+      sx={(theme) => ({
         display: 'block',
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontFamily: '"JetBrains Mono", "SF Mono", Menlo, Consolas, monospace',
         fontSize: 13,
         p: 1.5,
-        borderRadius: 1,
-        bgcolor: 'action.hover',
+        borderRadius: 1.5,
+        border: 1,
+        borderColor: 'divider',
+        bgcolor: theme.palette.mode === 'dark' ? '#0e060a' : '#f6eff3',
         whiteSpace: wrap ? 'pre-wrap' : 'pre',
         wordBreak: 'break-all',
         overflowX: 'auto',
-      }}
+      })}
     >
       {children}
     </Box>
@@ -84,17 +86,19 @@ export function Mono({ children, wrap = true }: { children: React.ReactNode; wra
 export function LogBox({ lines, height = 320 }: { lines: string[]; height?: number }) {
   return (
     <Box
-      sx={{
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      sx={(theme) => ({
+        fontFamily: '"JetBrains Mono", "SF Mono", Menlo, Consolas, monospace',
         fontSize: 12,
         p: 1.5,
-        borderRadius: 1,
-        bgcolor: 'action.hover',
+        borderRadius: 1.5,
+        border: 1,
+        borderColor: 'divider',
+        bgcolor: theme.palette.mode === 'dark' ? '#0e060a' : '#f6eff3',
         height,
         overflow: 'auto',
         whiteSpace: 'pre-wrap',
         wordBreak: 'break-all',
-      }}
+      })}
       ref={(el: HTMLDivElement | null) => {
         if (el) el.scrollTop = el.scrollHeight
       }}
@@ -105,5 +109,24 @@ export function LogBox({ lines, height = 320 }: { lines: string[]; height?: numb
 }
 
 export function StateChip({ on, onLabel = 'Running', offLabel = 'Stopped' }: { on: boolean; onLabel?: string; offLabel?: string }) {
-  return <Chip size="small" color={on ? 'success' : 'default'} label={on ? onLabel : offLabel} variant={on ? 'filled' : 'outlined'} />
+  return (
+    <Chip
+      size="small"
+      color={on ? 'success' : 'default'}
+      variant={on ? 'outlined' : 'outlined'}
+      label={
+        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+          <Box
+            sx={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              bgcolor: on ? 'success.main' : 'text.disabled',
+            }}
+          />
+          <span>{on ? onLabel : offLabel}</span>
+        </Stack>
+      }
+    />
+  )
 }
