@@ -136,11 +136,9 @@ fw_add()
 		iptf -A $CHAIN_QUIC -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null || \
 			iptf -A $CHAIN_QUIC -p udp --dport 443 -j DROP
 		if [ -n "$SCOPE_IP" ]; then
-			iptf -I FORWARD 1 -o "$WAN_IF" -s "$SCOPE_IP" -p udp --dport 443 -j $CHAIN_QUIC
-			iptf -I OUTPUT 1 -o "$WAN_IF" -s "$SCOPE_IP" -p udp --dport 443 -j $CHAIN_QUIC
+			iptf -I FORWARD 1 -i br+ -o "$WAN_IF" -s "$SCOPE_IP" -p udp --dport 443 -j $CHAIN_QUIC
 		else
-			iptf -I FORWARD 1 -o "$WAN_IF" -p udp --dport 443 -j $CHAIN_QUIC
-			iptf -I OUTPUT 1 -o "$WAN_IF" -p udp --dport 443 -j $CHAIN_QUIC
+			iptf -I FORWARD 1 -i br+ -o "$WAN_IF" -p udp --dport 443 -j $CHAIN_QUIC
 		fi
 	fi
 }

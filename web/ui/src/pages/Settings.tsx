@@ -168,7 +168,7 @@ export default function Settings() {
             label="Block QUIC (UDP 443)"
           />
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 5.5, mt: -0.5 }}>
-            Rejects outbound UDP 443 so browsers fall back to TCP 443 through Zapret-Reloaded instead of bypassing it over HTTP/3.
+            Rejects LAN-to-WAN UDP 443 so browsers fall back to TCP 443 through Zapret-Reloaded (router VPNs/WireGuard are unaffected; avoid if a LAN device runs a VPN on UDP 443).
           </Typography>
         </Box>
         <Box sx={{ mt: 1.5 }}>
