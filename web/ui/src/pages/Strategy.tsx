@@ -17,6 +17,7 @@ import { LogBox, Mono, Section, toast } from '../components'
 
 function describeStrategy(raw: string): string {
   const parts: string[] = []
+  if (/--lua-desync=wssize/.test(raw)) parts.push('Window shrink')
   if (/--lua-desync=syndata/.test(raw)) parts.push('Syndata')
   if (/--lua-desync=fake/.test(raw)) parts.push('Fake packet')
   if (/--lua-desync=hostfakesplit/.test(raw)) parts.push('Host fake split')
@@ -27,6 +28,7 @@ function describeStrategy(raw: string): string {
   if (/--lua-desync=oob/.test(raw)) parts.push('OOB urgent')
   const tags: string[] = []
   if (/badsum/.test(raw)) tags.push('bad checksum')
+  if (/tcp_md5/.test(raw)) tags.push('TCP MD5')
   if (/seqovl/.test(raw)) tags.push('overlap')
   const ttl = raw.match(/ip_ttl=(\d+)/)
   if (ttl) tags.push(`TTL ${ttl[1]}`)
@@ -80,6 +82,8 @@ export default function Strategy() {
   const [customTry, setCustomTry] = useState<PresetResult | null>(null)
   const [confirmDeep, setConfirmDeep] = useState(false)
   const [showDeepLog, setShowDeepLog] = useState(false)
+  const [advOpen, setAdvOpen] = useState(false)
+  const [advTouched, setAdvTouched] = useState(false)
 
   useEffect(() => {
     const d = qs.data?.domains || deep.data?.domains
@@ -191,15 +195,147 @@ export default function Strategy() {
 
   // Build displayed preset rows: ranked scan results if available, plus any presets not yet tested while running
   const presetRows: Array<Preset & { scan?: PresetResult }> = useMemo(() => {
+    const presetMeta = new Map<string, Preset>()
+    presets.data?.forEach((p) => presetMeta.set(p.id, p))
     const byId = new Map<string, PresetResult>()
     q?.results?.forEach((r) => byId.set(r.id, r))
     if (q?.results?.length) {
-      const ranked = q.results.map((r) => ({ id: r.id, name: r.name, description: r.description, strategy: r.strategy, scan: r }))
+      const ranked = q.results.map((r) => ({
+        id: r.id,
+        name: r.name,
+        description: r.description,
+        strategy: r.strategy,
+        advanced: r.advanced ?? presetMeta.get(r.id)?.advanced,
+        scan: r,
+      }))
       const rest = (presets.data || []).filter((p) => !byId.has(p.id)).map((p) => ({ ...p, scan: undefined }))
       return [...ranked, ...rest]
     }
     return (presets.data || []).map((p) => ({ ...p, scan: undefined }))
   }, [q?.results, presets.data])
+
+  const standardRows = useMemo(() => presetRows.filter((p) => !p.advanced), [presetRows])
+  const advancedRows = useMemo(() => presetRows.filter((p) => !!p.advanced), [presetRows])
+
+  const bestPresetId = useMemo(() => {
+    const topStd = standardRows.find((p) => p.scan && p.scan.passed > 0 && !p.scan.breaksNormal)?.scan
+    const topAdv = advancedRows.find((p) => p.scan && p.scan.passed > 0 && !p.scan.breaksNormal)?.scan
+    if (topStd && (!topAdv || topAdv.passed <= topStd.passed)) {
+      return topStd.id
+    }
+    if (topAdv) {
+      return topAdv.id
+    }
+    return null
+  }, [standardRows, advancedRows])
+
+  const advWorkedCount = useMemo(
+    () => advancedRows.filter((p) => p.scan && p.scan.passed > 0 && !p.scan.breaksNormal).length,
+    [advancedRows],
+  )
+  const advHasResults = useMemo(() => advancedRows.some((p) => !!p.scan), [advancedRows])
+
+  useEffect(() => {
+    if (advTouched) return
+    const stdAllPassed = standardRows.some(
+      (p) => p.scan && !p.scan.breaksNormal && p.scan.total > 0 && p.scan.passed === p.scan.total,
+    )
+    const advAnyPassed = advWorkedCount > 0
+    const activeIsAdvanced = !!matchedPreset?.advanced
+    if ((q?.results?.length && !stdAllPassed && advAnyPassed) || activeIsAdvanced) {
+      setAdvOpen(true)
+    }
+  }, [advTouched, standardRows, advWorkedCount, q?.results?.length, matchedPreset?.advanced])
+
+  const renderPresetRow = (p: Preset & { scan?: PresetResult }) => {
+    const liveRes = tryCache[p.id] || p.scan
+    const isCurrent = p.strategy === current
+    const isBest = p.id === bestPresetId && !!p.scan && p.scan.passed > 0 && !p.scan.breaksNormal
+    const failedSanity = (liveRes?.sanity || []).filter((s) => !s.ok).map((s) => s.domain)
+    const flagsOpen = !!openFlags[p.id]
+    const isTrying = tryingKey === p.id
+    return (
+      <ListItem key={p.id} divider disableGutters sx={{ display: 'block', py: 1.75 }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 0.25 }} useFlexGap>
+              <Typography sx={{ fontWeight: 600 }}>{p.name}</Typography>
+              {isBest && <Chip size="small" color="success" label="Best" />}
+              {isCurrent && <Chip size="small" color="primary" label="Active" />}
+              {liveRes?.breaksNormal && <Chip size="small" color="error" label="Breaks normal sites" />}
+              {liveRes && !liveRes.error && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  color={liveRes.passed === liveRes.total ? 'success' : liveRes.passed > 0 ? 'warning' : 'default'}
+                  label={
+                    liveRes.passed > 0
+                      ? `${liveRes.passed}/${liveRes.total} sites · ${liveRes.avgMs} ms`
+                      : `0/${liveRes.total} sites`
+                  }
+                />
+              )}
+            </Stack>
+            <Typography variant="body2" color="text.secondary">
+              {p.description}
+            </Typography>
+          </Box>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
+            <Button
+              size="small"
+              variant="text"
+              color="inherit"
+              onClick={() => setOpenFlags((prev) => ({ ...prev, [p.id]: !prev[p.id] }))}
+            >
+              {flagsOpen ? 'Hide flags' : 'Flags'}
+            </Button>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<PlayIcon />}
+              disabled={scanBusy || !!ds?.running || !domains.trim()}
+              onClick={() => tryOne(p.id, p.strategy)}
+            >
+              {isTrying ? 'Testing…' : 'Test'}
+            </Button>
+            <Button
+              size="small"
+              variant={isBest && !isCurrent ? 'contained' : 'outlined'}
+              color={liveRes?.breaksNormal ? 'warning' : 'primary'}
+              disabled={isCurrent || !!applying || !!ds?.running}
+              onClick={() => apply(p.strategy)}
+            >
+              {applying === p.strategy ? 'Applying…' : isCurrent ? 'Active' : 'Apply'}
+            </Button>
+          </Stack>
+        </Stack>
+
+        {liveRes?.breaksNormal && (
+          <Alert severity="warning" sx={{ mt: 1 }}>
+            Breaks normal site(s): {failedSanity.join(', ') || 'nearby CDN'} — avoid this strategy.
+          </Alert>
+        )}
+
+        {liveRes?.error && (
+          <Alert severity="error" sx={{ mt: 1 }}>
+            {liveRes.error}
+          </Alert>
+        )}
+
+        {liveRes && !liveRes.error && liveRes.results?.length > 0 && (
+          <Box sx={{ mt: 1 }}>
+            <ProbeChips results={liveRes.results} />
+          </Box>
+        )}
+
+        <Collapse in={flagsOpen}>
+          <Box sx={{ mt: 1 }}>
+            <Mono>{p.strategy}</Mono>
+          </Box>
+        </Collapse>
+      </ListItem>
+    )
+  }
 
   const blockedBaseline = q?.baseline?.filter((b) => !b.ok) || []
   const openBaseline = q?.baseline?.filter((b) => b.ok) || []
@@ -313,96 +449,44 @@ export default function Strategy() {
         )}
 
         <List disablePadding>
-          {presetRows.map((p, idx) => {
-            const liveRes = tryCache[p.id] || p.scan
-            const isCurrent = p.strategy === current
-            const isBest = idx === 0 && !!p.scan && p.scan.passed > 0 && !p.scan.breaksNormal
-            const failedSanity = (liveRes?.sanity || []).filter((s) => !s.ok).map((s) => s.domain)
-            const flagsOpen = !!openFlags[p.id]
-            const isTrying = tryingKey === p.id
-            return (
-              <ListItem key={p.id} divider disableGutters sx={{ display: 'block', py: 1.75 }}>
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 0.25 }} useFlexGap>
-                      <Typography sx={{ fontWeight: 600 }}>{p.name}</Typography>
-                      {isBest && <Chip size="small" color="success" label="Best" />}
-                      {isCurrent && <Chip size="small" color="primary" label="Active" />}
-                      {liveRes?.breaksNormal && <Chip size="small" color="error" label="Breaks normal sites" />}
-                      {liveRes && !liveRes.error && (
-                        <Chip
-                          size="small"
-                          variant="outlined"
-                          color={liveRes.passed === liveRes.total ? 'success' : liveRes.passed > 0 ? 'warning' : 'default'}
-                          label={
-                            liveRes.passed > 0
-                              ? `${liveRes.passed}/${liveRes.total} sites · ${liveRes.avgMs} ms`
-                              : `0/${liveRes.total} sites`
-                          }
-                        />
-                      )}
-                    </Stack>
-                    <Typography variant="body2" color="text.secondary">
-                      {p.description}
-                    </Typography>
-                  </Box>
-                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
-                    <Button
-                      size="small"
-                      variant="text"
-                      color="inherit"
-                      onClick={() => setOpenFlags((prev) => ({ ...prev, [p.id]: !prev[p.id] }))}
-                    >
-                      {flagsOpen ? 'Hide flags' : 'Flags'}
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      startIcon={<PlayIcon />}
-                      disabled={scanBusy || !!ds?.running || !domains.trim()}
-                      onClick={() => tryOne(p.id, p.strategy)}
-                    >
-                      {isTrying ? 'Testing…' : 'Test'}
-                    </Button>
-                    <Button
-                      size="small"
-                      variant={isBest && !isCurrent ? 'contained' : 'outlined'}
-                      color={liveRes?.breaksNormal ? 'warning' : 'primary'}
-                      disabled={isCurrent || !!applying || !!ds?.running}
-                      onClick={() => apply(p.strategy)}
-                    >
-                      {applying === p.strategy ? 'Applying…' : isCurrent ? 'Active' : 'Apply'}
-                    </Button>
-                  </Stack>
-                </Stack>
-
-                {liveRes?.breaksNormal && (
-                  <Alert severity="warning" sx={{ mt: 1 }}>
-                    Breaks normal site(s): {failedSanity.join(', ') || 'nearby CDN'} — avoid this strategy.
-                  </Alert>
-                )}
-
-                {liveRes?.error && (
-                  <Alert severity="error" sx={{ mt: 1 }}>
-                    {liveRes.error}
-                  </Alert>
-                )}
-
-                {liveRes && !liveRes.error && liveRes.results?.length > 0 && (
-                  <Box sx={{ mt: 1 }}>
-                    <ProbeChips results={liveRes.results} />
-                  </Box>
-                )}
-
-                <Collapse in={flagsOpen}>
-                  <Box sx={{ mt: 1 }}>
-                    <Mono>{p.strategy}</Mono>
-                  </Box>
-                </Collapse>
-              </ListItem>
-            )
-          })}
+          {standardRows.map(renderPresetRow)}
         </List>
+
+        {advancedRows.length > 0 && (
+          <Accordion
+            variant="outlined"
+            expanded={advOpen}
+            onChange={(_, o) => {
+              setAdvTouched(true)
+              setAdvOpen(o)
+            }}
+            sx={{ mt: 2, borderRadius: 2, '&:before': { display: 'none' } }}
+          >
+            <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' }, flex: 1, pr: 1 }} useFlexGap>
+                <Box sx={{ flex: 1 }}>
+                  <Typography sx={{ fontWeight: 600 }}>Stubborn-site strategies (Advanced)</Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Window-shrink and SYN-data presets for strict TLS 1.2 / stateful DPI (may add handshake latency or be rejected by some servers)
+                  </Typography>
+                </Box>
+                {advHasResults && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    color={advWorkedCount > 0 ? 'success' : 'default'}
+                    label={`${advWorkedCount}/${advancedRows.length} worked`}
+                  />
+                )}
+              </Stack>
+            </AccordionSummary>
+            <AccordionDetails sx={{ pt: 0 }}>
+              <List disablePadding>
+                {advancedRows.map(renderPresetRow)}
+              </List>
+            </AccordionDetails>
+          </Accordion>
+        )}
         {(applying || tryingKey) && <LinearProgress sx={{ mt: 2 }} />}
       </Section>
 

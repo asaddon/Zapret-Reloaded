@@ -78,6 +78,7 @@ export interface Preset {
   name: string
   description: string
   strategy: string
+  advanced?: boolean
 }
 
 export interface ProbeResult {
@@ -95,6 +96,7 @@ export interface PresetResult extends Preset {
   results: ProbeResult[]
   sanity?: ProbeResult[]
   breaksNormal?: boolean
+  advanced?: boolean
   error?: string
 }
 

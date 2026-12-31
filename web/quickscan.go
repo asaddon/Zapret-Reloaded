@@ -38,6 +38,7 @@ type strategyPreset struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Strategy    string `json:"strategy"`
+	Advanced    bool   `json:"advanced,omitempty"`
 }
 
 var strategyPresets = []strategyPreset{
@@ -107,6 +108,42 @@ var strategyPresets = []strategyPreset{
 		Description: "Wraps the real hostname between fake segments with shifted TCP timestamps.",
 		Strategy:    "--payload=tls_client_hello --lua-desync=hostfakesplit:disorder_after:nofake1:midhost=midsld:tcp_ts=-1000 --payload=http_req --lua-desync=hostfakesplit:midhost=midsld:tcp_ts=-1000",
 	},
+	// Advanced / stubborn-site presets (window-shrink and SYN-data)
+	{
+		ID:          "wssize-disorder-sniext4",
+		Name:        "Window Shrink + SNI Overlap Disorder",
+		Description: "Shrinks the TCP handshake window to fragment TLS 1.2 certificates with overlapping out-of-order segments. Fast on normal sites and beats stubborn TLS 1.2 blocks.",
+		Strategy:    "--lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3 --payload=http_req --lua-desync=multidisorder:pos=midsld",
+		Advanced:    true,
+	},
+	{
+		ID:          "wssize-disorder-sniext1",
+		Name:        "Window Shrink + Fake Overlap Disorder",
+		Description: "Shrinks the TCP handshake window with randomized fake-TLS overlap segments delivered out of order for strict TLS 1.2 DPI.",
+		Strategy:    "--lua-init=fake_default_tls=tls_mod(fake_default_tls,'rnd') --lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+1:seqovl=sniext:seqovl_pattern=fake_default_tls --payload=http_req --lua-desync=multidisorder:pos=midsld",
+		Advanced:    true,
+	},
+	{
+		ID:          "wssize-multisplit-seqovl",
+		Name:        "Window Shrink + Overlap Split",
+		Description: "Shrinks the TCP handshake window with in-order fake-TLS overlap splitting. Works on servers that dislike out-of-order segments (slightly slower handshakes).",
+		Strategy:    "--lua-init=fake_default_tls=tls_mod(fake_default_tls,'rnd') --lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multisplit:pos=10:seqovl=#fake_default_tls:seqovl_pattern=fake_default_tls --payload=http_req --lua-desync=multisplit:pos=midsld",
+		Advanced:    true,
+	},
+	{
+		ID:          "wssize-tcpseg-seqovl",
+		Name:        "Window Shrink + TCP Segment Overlap",
+		Description: "Shrinks the TCP handshake window and re-segments the ClientHello with a fake-TLS overlap prefix.",
+		Strategy:    "--lua-init=fake_default_tls=tls_mod(fake_default_tls,'rnd') --lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=tcpseg:pos=0,-1:seqovl=#fake_default_tls:seqovl_pattern=fake_default_tls --lua-desync=drop --payload=http_req --lua-desync=multisplit:pos=midsld",
+		Advanced:    true,
+	},
+	{
+		ID:          "syndata-raw-disorder",
+		Name:        "Syndata (Minimal) + Disorder",
+		Description: "Sends minimal payload inside the TCP SYN packet plus out-of-order splitting without shrinking TCP windows. Fast, though some strict servers drop SYN data.",
+		Strategy:    "--lua-desync=syndata --payload=tls_client_hello --lua-desync=multidisorder --payload=http_req --lua-desync=multidisorder:pos=midsld",
+		Advanced:    true,
+	},
 }
 
 type probeResult struct {
@@ -122,6 +159,7 @@ type presetResult struct {
 	Name         string        `json:"name"`
 	Description  string        `json:"description"`
 	Strategy     string        `json:"strategy"`
+	Advanced     bool          `json:"advanced,omitempty"`
 	Passed       int           `json:"passed"`
 	Total        int           `json:"total"`
 	AvgMs        int64         `json:"avgMs"`
@@ -337,52 +375,12 @@ func summarizeProbes(res []probeResult) (passed int, total int, avgMs int64) {
 // ---------------- strategy execution ----------------
 
 func tokenizeStrategy(s string) ([]string, error) {
-	var args []string
-	var buf strings.Builder
-	inToken := false
-	quote := rune(0)
-	escaped := false
-
-	for _, ch := range s {
-		if escaped {
-			buf.WriteRune(ch)
-			escaped = false
-			inToken = true
-			continue
-		}
-		if quote != 0 {
-			if ch == quote {
-				quote = 0
-			} else if ch == '\\' && quote == '"' {
-				escaped = true
-			} else {
-				buf.WriteRune(ch)
-			}
-			continue
-		}
-		switch ch {
-		case '\\':
-			escaped = true
-			inToken = true
-		case '\'', '"':
-			quote = ch
-			inToken = true
-		case ' ', '\t', '\n', '\r':
-			if inToken {
-				args = append(args, buf.String())
-				buf.Reset()
-				inToken = false
-			}
-		default:
-			buf.WriteRune(ch)
-			inToken = true
-		}
-	}
-	if quote != 0 {
-		return nil, fmt.Errorf("unclosed quote in strategy")
-	}
-	if inToken {
-		args = append(args, buf.String())
+	// Split on whitespace without stripping quotes so Lua string literals
+	// (e.g. --lua-init=fake_default_tls=tls_mod(fake_default_tls,'rnd'))
+	// are passed through identically to zapret-reloaded.sh.
+	args := strings.Fields(s)
+	if len(args) == 0 {
+		return nil, fmt.Errorf("empty strategy")
 	}
 	return args, nil
 }
@@ -704,6 +702,7 @@ func (q *quickScanMgr) run(ctx context.Context, zapretDir, wanIf string, testQnu
 			Name:        pr.Name,
 			Description: pr.Description,
 			Strategy:    pr.Strategy,
+			Advanced:    pr.Advanced,
 			Total:       len(domains),
 		}
 		if err != nil {
