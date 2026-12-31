@@ -132,14 +132,20 @@ func (w *watchdogMgr) addEventLocked(kind, msg string) {
 	}
 }
 
+func cloneWatchdogState(st watchdogState) watchdogState {
+	out := st
+	out.Domains = make([]probeResult, len(st.Domains))
+	copy(out.Domains, st.Domains)
+	out.Events = make([]watchdogEvent, len(st.Events))
+	copy(out.Events, st.Events)
+	return out
+}
+
 func (w *watchdogMgr) State() watchdogState {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.loadLocked()
-	out := w.state
-	out.Domains = append([]probeResult(nil), w.state.Domains...)
-	out.Events = append([]watchdogEvent(nil), w.state.Events...)
-	return out
+	return cloneWatchdogState(w.state)
 }
 
 func (w *watchdogMgr) UpdateConfig(cfg watchdogConfig) (watchdogState, error) {
@@ -164,7 +170,7 @@ func (w *watchdogMgr) UpdateConfig(cfg watchdogConfig) (watchdogState, error) {
 		w.addEventLocked("check", fmt.Sprintf("Watchdog updated (every %dm, auto-heal=%v)", cfg.IntervalMin, cfg.AutoHeal))
 	}
 	w.saveLocked()
-	out := w.state
+	out := cloneWatchdogState(w.state)
 	w.mu.Unlock()
 	if cfg.Enabled {
 		w.Trigger()
@@ -252,6 +258,9 @@ func (w *watchdogMgr) runCheck(ctx context.Context, qs *quickScanMgr, manual boo
 
 	now := time.Now()
 	shouldHeal := false
+	if res == nil {
+		res = []probeResult{}
+	}
 	w.mu.Lock()
 	w.state.Domains = res
 	w.state.LastCheck = now.Format(time.RFC3339)
@@ -346,6 +355,9 @@ func (w *watchdogMgr) runCheck(ctx context.Context, qs *quickScanMgr, manual boo
 		}
 	}
 
+	if verify == nil {
+		verify = []probeResult{}
+	}
 	w.mu.Lock()
 	w.state.Domains = verify
 	if allOK {

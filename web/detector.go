@@ -90,16 +90,13 @@ func (d *detectorMgr) save(st detectorState) {
 
 func cloneDetectorState(st detectorState) detectorState {
 	out := st
-	if st.Results != nil {
-		out.Results = append([]siteDetectResult(nil), st.Results...)
+	out.Results = make([]siteDetectResult, len(st.Results))
+	copy(out.Results, st.Results)
+	m := make(map[string]int, len(st.Summary))
+	for k, v := range st.Summary {
+		m[k] = v
 	}
-	if st.Summary != nil {
-		m := make(map[string]int, len(st.Summary))
-		for k, v := range st.Summary {
-			m[k] = v
-		}
-		out.Summary = m
-	}
+	out.Summary = m
 	return out
 }
 

@@ -71,6 +71,8 @@ export default function Watchdog() {
   if (wd.isLoading) return <LinearProgress />
   if (wd.error) return <Alert severity="error">{(wd.error as Error).message}</Alert>
   const s = wd.data!
+  const domains = s.domains || []
+  const events = s.events || []
   const meta = statusMeta(s.status)
 
   return (
@@ -100,9 +102,9 @@ export default function Watchdog() {
             </Typography>
           </Stack>
 
-          {!!s.domains.length && (
+          {!!domains.length && (
             <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', gap: 0.75 }} useFlexGap>
-              {s.domains.map((r) => (
+              {domains.map((r) => (
                 <Chip
                   key={r.domain}
                   size="small"
@@ -188,13 +190,13 @@ export default function Watchdog() {
       )}
 
       <Section title="History" subtitle="Recent checks and auto-heal actions">
-        {!s.events.length ? (
+        {!events.length ? (
           <Typography variant="body2" color="text.secondary">
             No events recorded yet.
           </Typography>
         ) : (
           <List disablePadding>
-            {s.events.map((ev, i) => (
+            {events.map((ev, i) => (
               <ListItem key={`${ev.time}-${i}`} divider disableGutters sx={{ py: 1 }}>
                 <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', width: '100%', flexWrap: 'wrap' }} useFlexGap>
                   <Chip

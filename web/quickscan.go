@@ -686,15 +686,14 @@ func (q *quickScanMgr) loadBenchLocked() {
 
 func cloneState(st quickScanState) quickScanState {
 	out := st
-	if st.Baseline != nil {
-		out.Baseline = append([]probeResult(nil), st.Baseline...)
-	}
+	out.Baseline = make([]probeResult, len(st.Baseline))
+	copy(out.Baseline, st.Baseline)
 	if st.BaselineSanity != nil {
-		out.BaselineSanity = append([]probeResult(nil), st.BaselineSanity...)
+		out.BaselineSanity = make([]probeResult, len(st.BaselineSanity))
+		copy(out.BaselineSanity, st.BaselineSanity)
 	}
-	if st.Results != nil {
-		out.Results = append([]presetResult(nil), st.Results...)
-	}
+	out.Results = make([]presetResult, len(st.Results))
+	copy(out.Results, st.Results)
 	return out
 }
 
