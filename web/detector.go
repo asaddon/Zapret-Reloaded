@@ -192,6 +192,10 @@ func (d *detectorMgr) run(ctx context.Context, qs *quickScanMgr, wanIf string, t
 		snap := cloneDetectorState(d.state)
 		d.mu.Unlock()
 		d.save(snap)
+		if ctx.Err() == nil && len(snap.Results) > 0 {
+			appendServiceLog("detector", "checked %d site(s): works=%d fixed=%d blocked=%d broken=%d fake_dns=%d",
+				len(snap.Results), sum["works"], sum["fixed"], sum["blocked"], sum["broken"], sum["fake_dns"])
+		}
 	}()
 
 	if err := setupTestFirewall(wanIf, testQnum, false); err != nil {

@@ -14,6 +14,7 @@ WEB="$BIN_DIR/zapret-reloaded-web"
 # env overrides allow a second, isolated instance (used for strategy testing)
 CONFIG="${ZR_CONFIG:-$ADDON_DIR/config}"
 PIDFILE="${ZR_PID:-/tmp/zapret-reloaded.pid}"
+LOGFILE="${ZR_LOG:-/tmp/zapret-reloaded.log}"
 CHAIN="${ZR_CHAIN:-ZAPRET_RELOADED}"
 
 write_default_config()
@@ -68,7 +69,15 @@ load_config()
 	fi
 }
 
-log() { logger -t zapret-reloaded "$*"; echo "$*"; }
+log()
+{
+	logger -t zapret-reloaded "$*"
+	echo "$*"
+	printf '%s [service] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOGFILE" 2>/dev/null
+	if [ "$(wc -c <"$LOGFILE" 2>/dev/null || echo 0)" -gt 65536 ]; then
+		tail -n 300 "$LOGFILE" >"$LOGFILE.tmp" 2>/dev/null && mv "$LOGFILE.tmp" "$LOGFILE" 2>/dev/null
+	fi
+}
 
 ipt() { iptables -t mangle "$@"; }
 iptf() { iptables -t filter "$@"; }
@@ -199,7 +208,13 @@ web_stop()  { [ -x "$WEB" ] && "$WEB" stop >/dev/null 2>&1; }
 do_start()
 {
 	load_config; init_chains
-	daemon_start && fw_add && log "started (wan=$WAN_IF queue=$QNUM)"
+	local mode=all quic=allow extra=
+	[ "$AUTO_HOSTLIST" = 1 ] && mode=autohostlist
+	[ "$BLOCK_QUIC" = 1 ] && quic=blocked
+	if [ -s "$HOSTLIST_STUBBORN" ] && awk '!/^[[:space:]]*(#|$)/ { f=1; exit } END { exit !f }' "$HOSTLIST_STUBBORN" 2>/dev/null; then
+		extra=" stubborn=on"
+	fi
+	daemon_start && fw_add && log "started (wan=$WAN_IF queue=$QNUM mode=$mode quic=$quic$extra)"
 }
 
 case "$1" in
@@ -234,7 +249,7 @@ case "$1" in
 	fwrules)
 		# re-add firewall rules only if the daemon is running
 		load_config; init_chains
-		is_running && fw_add
+		is_running && fw_add && log "firewall rules reapplied (wan=$WAN_IF)"
 		;;
 	stop)
 		# explicit stop: stays stopped across boots and firewall restarts until 'start'
@@ -242,8 +257,7 @@ case "$1" in
 		load_config; init_chains
 		fw_remove
 		daemon_stop
-		[ "$2" = temp ] || { mkdir -p "$ADDON_DIR"; touch "$DISABLED"; }
-		log "stopped"
+		[ "$2" = temp ] || { mkdir -p "$ADDON_DIR"; touch "$DISABLED"; log "stopped"; }
 		;;
 	restart)
 		"$0" stop temp

@@ -130,6 +130,7 @@ func (w *watchdogMgr) addEventLocked(kind, msg string) {
 	if len(w.state.Events) > 40 {
 		w.state.Events = w.state.Events[:40]
 	}
+	appendServiceLog("watchdog", "%s: %s", kind, msg)
 }
 
 func cloneWatchdogState(st watchdogState) watchdogState {

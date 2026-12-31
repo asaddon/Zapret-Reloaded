@@ -33,7 +33,7 @@ export default function Tools() {
   return (
     <Section
       title="Logs"
-      subtitle="View service output, last deep strategy scan, and update history."
+      subtitle="Service events, strategy changes, Watchdog alerts, scans, and update history."
       action={
         <Stack direction="row" spacing={1}>
           <Button

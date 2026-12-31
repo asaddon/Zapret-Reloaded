@@ -149,6 +149,7 @@ func serve() error {
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	}()
+	appendServiceLog("web", "dashboard started (%s on http://%s)", version, addr)
 	log.Printf("zapret-reloaded-web %s listening on http://%s", version, addr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return err
@@ -252,6 +253,7 @@ func readBody(r *http.Request, v any) error {
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	if s.sess.blocked(ip) {
+		appendServiceLog("auth", "login rate-limited from %s", ip)
 		writeErr(w, http.StatusTooManyRequests, "too many attempts, wait 30 seconds")
 		return
 	}
@@ -267,6 +269,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	wc, err := loadWebConf()
 	if err != nil || !wc.check(req.User, req.Password) {
 		s.sess.fail(ip)
+		appendServiceLog("auth", "login failed from %s", ip)
 		time.Sleep(500 * time.Millisecond)
 		writeErr(w, http.StatusUnauthorized, "wrong username or password")
 		return
@@ -313,6 +316,7 @@ func (s *server) password(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sess.dropAll()
+	appendServiceLog("auth", "dashboard password changed")
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -372,6 +376,19 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	var parts []string
+	for _, k := range editableKeys {
+		if v, ok := req.Values[k]; ok {
+			if k == "STRATEGY" {
+				parts = append(parts, "STRATEGY=(updated)")
+			} else {
+				parts = append(parts, fmt.Sprintf("%s=%s", k, v))
+			}
+		}
+	}
+	if len(parts) > 0 {
+		appendServiceLog("settings", "updated %s", strings.Join(parts, ", "))
 	}
 	out := ""
 	if req.Restart {
@@ -433,6 +450,7 @@ func (s *server) putHostlist(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	appendServiceLog("hostlist", "excluded sites saved (%d entries)", len(clean))
 	out := ""
 	if req.Restart {
 		out, _ = serviceAction("restart")
@@ -529,6 +547,7 @@ func (s *server) putStubborn(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	appendServiceLog("stubborn", "stubborn sites saved (%d entries)", count)
 	out := ""
 	if req.Restart {
 		out, _ = serviceAction("restart")
@@ -615,6 +634,11 @@ func (s *server) putAutoHostlist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = os.Chmod(pth, 0666)
+	if count == 0 {
+		appendServiceLog("autohostlist", "learned list cleared")
+	} else {
+		appendServiceLog("autohostlist", "learned list saved (%d entries)", count)
+	}
 	out := ""
 	if req.Restart {
 		out, _ = serviceAction("restart")
@@ -711,6 +735,9 @@ func (s *server) postTrafficList(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if added {
+		appendServiceLog("traffic", "added %s to %s list", req.Domain, req.List)
 	}
 	writeJSON(w, map[string]any{"ok": true, "added": added, "list": req.List})
 }
@@ -812,6 +839,20 @@ func (s *server) applyStrategy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	stratName := "custom strategy"
+	for _, pr := range strategyPresets {
+		if pr.Strategy == strings.TrimSpace(req.Strategy) {
+			stratName = pr.Name
+			break
+		}
+	}
+	okCnt := 0
+	for _, r := range res {
+		if r.OK {
+			okCnt++
+		}
+	}
+	appendServiceLog("strategy", "applied %s (%d/%d test sites ok)", stratName, okCnt, len(res))
 	writeJSON(w, map[string]any{"ok": true, "results": res})
 }
 
@@ -820,6 +861,7 @@ func (s *server) revertStrategy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	appendServiceLog("strategy", "reverted to previous strategy")
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -868,51 +910,28 @@ func (s *server) postDiagnose(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, res)
 }
 
-const syslogOffsetFile = "/tmp/zapret-reloaded-syslog.offset"
+const serviceLogFile = "/tmp/zapret-reloaded.log"
 
-func tailSyslogSinceOffset(path string, maxLines int) []string {
-	fi, err := os.Stat(path)
+var serviceLogMu sync.Mutex
+
+func appendServiceLog(tag, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	line := fmt.Sprintf("%s [%s] %s\n", time.Now().Format("2006-01-02 15:04:05"), tag, msg)
+	serviceLogMu.Lock()
+	defer serviceLogMu.Unlock()
+	f, err := os.OpenFile(serviceLogFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
-		return []string{}
+		return
 	}
-	var offset int64
-	if ob, err := os.ReadFile(syslogOffsetFile); err == nil {
-		offset, _ = strconv.ParseInt(strings.TrimSpace(string(ob)), 10, 64)
-	}
-	if offset < 0 || fi.Size() < offset {
-		offset = 0
-		_ = os.Remove(syslogOffsetFile)
-	}
-	if fi.Size() == offset {
-		return []string{}
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return []string{}
-	}
-	defer f.Close()
-	if offset > 0 {
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return []string{}
+	_, _ = f.WriteString(line)
+	_ = f.Close()
+	if fi, err := os.Stat(serviceLogFile); err == nil && fi.Size() > 65536 {
+		lines := tailLines(serviceLogFile, 300)
+		tmp := serviceLogFile + ".tmp"
+		if os.WriteFile(tmp, []byte(strings.Join(lines, "\n")+"\n"), 0644) == nil {
+			_ = os.Rename(tmp, serviceLogFile)
 		}
 	}
-	b, err := io.ReadAll(f)
-	if err != nil {
-		return []string{}
-	}
-	var lines []string
-	for _, l := range strings.Split(strings.TrimRight(strings.ReplaceAll(string(b), "\r", ""), "\n"), "\n") {
-		if l != "" && (strings.Contains(l, "zapret-reloaded") || strings.Contains(l, "nfqws2")) {
-			lines = append(lines, l)
-		}
-	}
-	if len(lines) > maxLines {
-		lines = lines[len(lines)-maxLines:]
-	}
-	if lines == nil {
-		return []string{}
-	}
-	return lines
 }
 
 func (s *server) logs(w http.ResponseWriter, r *http.Request) {
@@ -923,7 +942,7 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	case "update":
 		lines = tailLines(updateLogFile(), 300)
 	default:
-		lines = tailSyslogSinceOffset("/tmp/syslog.log", 300)
+		lines = tailLines(serviceLogFile, 300)
 	}
 	if lines == nil {
 		lines = []string{}
@@ -944,11 +963,10 @@ func (s *server) clearLogs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	default:
-		var size int64
-		if fi, err := os.Stat("/tmp/syslog.log"); err == nil {
-			size = fi.Size()
-		}
-		if err := os.WriteFile(syslogOffsetFile, []byte(strconv.FormatInt(size, 10)), 0644); err != nil {
+		serviceLogMu.Lock()
+		err := os.Truncate(serviceLogFile, 0)
+		serviceLogMu.Unlock()
+		if err != nil && !os.IsNotExist(err) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}

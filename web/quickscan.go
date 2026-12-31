@@ -998,9 +998,14 @@ func (q *quickScanMgr) runBatch(ctx context.Context, zapretDir, wanIf string, te
 		snap := cloneState(*st)
 		q.mu.Unlock()
 		saveStateFile(savePath, snap)
-		if rememberWinner && len(snap.Results) > 0 {
+		if len(snap.Results) > 0 {
 			best := snap.Results[0]
-			if !best.BreaksNormal && best.Passed > 0 && best.Passed == best.Total {
+			tag := "quickscan"
+			if !rememberWinner {
+				tag = "deepbench"
+			}
+			appendServiceLog(tag, "finished (%d site(s)): top = %s (%d/%d, %dms)", best.Total, best.Name, best.Passed, best.Total, best.AvgMs)
+			if rememberWinner && !best.BreaksNormal && best.Passed > 0 && best.Passed == best.Total {
 				saveWinner(strategyPreset{
 					ID:          best.ID,
 					Name:        best.Name,
