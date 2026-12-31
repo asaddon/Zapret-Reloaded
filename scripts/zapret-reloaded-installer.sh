@@ -3,7 +3,7 @@
 #
 # Install (run on the router over SSH):
 #   mkdir -p /jffs/addons/zapret-reloaded && curl -fsSL \
-#     https://raw.githubusercontent.com/asaddon/Zapret-Reloaded/merlin-support/scripts/zapret-reloaded-installer.sh \
+#     https://raw.githubusercontent.com/asaddon/Zapret-Reloaded/main/scripts/zapret-reloaded-installer.sh \
 #     -o /jffs/addons/zapret-reloaded/zapret-reloaded-installer.sh && sh /jffs/addons/zapret-reloaded/zapret-reloaded-installer.sh install
 #
 # Usage: zapret-reloaded-installer.sh {install|update|uninstall|status|strategy {scan|status|pick}|menu}

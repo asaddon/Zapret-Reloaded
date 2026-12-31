@@ -1,11 +1,11 @@
 name: Upstream Sync
 
 # Automatically syncs bol-van/zapret2 (master) every 12 hours into `master`
-# (fast-forward) and merges into `merlin-support`. Kept separate from upstream
+# (fast-forward) and merges into `main`. Kept separate from upstream
 # build.yml so upstream merges stay conflict free.
 #
 # Note: GitHub Actions only runs `schedule` triggers from the repository's
-# default branch. Make sure the default branch is set to `merlin-support`.
+# default branch. Make sure the default branch is set to `main`.
 # Optional secret: UPSTREAM_SYNC_TOKEN (PAT with repo + workflow scope) to allow
 # pushing if upstream ever modifies `.github/workflows/*`.
 
@@ -41,21 +41,21 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git fetch origin master merlin-support
+          git fetch origin master main
           git remote add upstream https://github.com/bol-van/zapret2.git 2>/dev/null || true
           git fetch upstream master
 
           UPSTREAM_SHA=$(git rev-parse upstream/master)
           MASTER_SHA=$(git rev-parse origin/master)
           MERLIN_UP_TO_DATE=0
-          if git merge-base --is-ancestor upstream/master origin/merlin-support; then
+          if git merge-base --is-ancestor upstream/master origin/main; then
             MERLIN_UP_TO_DATE=1
           fi
 
           if [ "$MASTER_SHA" = "$UPSTREAM_SHA" ] && [ "$MERLIN_UP_TO_DATE" = 1 ]; then
             echo "Already up to date with bol-van/zapret2 ($UPSTREAM_SHA)."
             echo "### Already up to date" >> "$GITHUB_STEP_SUMMARY"
-            echo "Both \`master\` and \`merlin-support\` already contain \`${UPSTREAM_SHA:0:7}\`." >> "$GITHUB_STEP_SUMMARY"
+            echo "Both \`master\` and \`main\` already contain \`${UPSTREAM_SHA:0:7}\`." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
@@ -83,19 +83,19 @@ jobs:
             git push origin master
           fi
 
-          # 2. Merge master into merlin-support if behind
+          # 2. Merge master into main if behind
           if [ "$MERLIN_UP_TO_DATE" = 0 ]; then
-            git checkout -B merlin-support origin/merlin-support
+            git checkout -B main origin/main
             if ! git merge --no-edit master; then
               git merge --abort || true
               {
                 echo "### Merge conflict"
-                echo "Merging \`master\` into \`merlin-support\` hit a conflict and was safely aborted."
+                echo "Merging \`master\` into \`main\` hit a conflict and was safely aborted."
               } >> "$GITHUB_STEP_SUMMARY"
-              echo "::error::Merge conflict while merging upstream into merlin-support; aborted safely."
+              echo "::error::Merge conflict while merging upstream into main; aborted safely."
               exit 1
             fi
-            git push origin merlin-support
+            git push origin main
           fi
 
           {
@@ -107,6 +107,6 @@ jobs:
               echo "$COMMITS"
               echo "\`\`\`"
             else
-              echo "Merged existing \`master\` commits into \`merlin-support\`."
+              echo "Merged existing \`master\` commits into \`main\`."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
