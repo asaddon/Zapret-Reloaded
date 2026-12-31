@@ -59,6 +59,9 @@ func serve() error {
 	mux.HandleFunc("GET /api/scan", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, getScan()) }))
 	mux.HandleFunc("POST /api/scan", s.auth(s.postScan))
 	mux.HandleFunc("DELETE /api/scan", s.auth(s.deleteScan))
+	mux.HandleFunc("GET /api/scan/benchmark", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.qs.BenchState()) }))
+	mux.HandleFunc("POST /api/scan/benchmark", s.auth(s.postDeepBench))
+	mux.HandleFunc("DELETE /api/scan/benchmark", s.auth(s.deleteDeepBench))
 	mux.HandleFunc("POST /api/strategy/apply", s.auth(s.applyStrategy))
 	mux.HandleFunc("POST /api/strategy/revert", s.auth(s.revertStrategy))
 	mux.HandleFunc("POST /api/strategy/test", s.auth(s.testStrategy))
@@ -455,7 +458,36 @@ func (s *server) postScan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.qs.ClearBench()
 	writeJSON(w, getScan())
+}
+
+func (s *server) postDeepBench(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Domains string `json:"domains"`
+	}
+	_ = readBody(r, &req)
+	if strings.TrimSpace(req.Domains) == "" {
+		req.Domains = scanDomains()
+	}
+	st, err := s.qs.StartBench(req.Domains)
+	if err != nil {
+		code := http.StatusBadRequest
+		if strings.Contains(err.Error(), "already running") {
+			code = http.StatusConflict
+		}
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, st)
+}
+
+func (s *server) deleteDeepBench(w http.ResponseWriter, r *http.Request) {
+	if err := s.qs.CancelBench(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func (s *server) deleteScan(w http.ResponseWriter, r *http.Request) {

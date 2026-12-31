@@ -84,6 +84,11 @@ export default function Strategy() {
     queryFn: () => api<ScanState>('/scan'),
     refetchInterval: (q) => (q.state.data?.running ? 4000 : false),
   })
+  const bench = useQuery({
+    queryKey: ['deepbench'],
+    queryFn: () => api<QuickScanState>('/scan/benchmark'),
+    refetchInterval: (q) => (q.state.data?.running ? 1500 : false),
+  })
 
   const [domains, setDomains] = useState('')
   const [showCurrentFlags, setShowCurrentFlags] = useState(false)
@@ -204,9 +209,30 @@ export default function Strategy() {
     setTimeout(() => qc.invalidateQueries(), 2000)
   }
 
+  const startDeepBench = async () => {
+    try {
+      await api('/scan/benchmark', 'POST', { domains: domains.trim() || ds?.domains || '' })
+      toast('Benchmarking Deep Scan candidates — your bypass stays active', 'info')
+    } catch (e: any) {
+      toast(e.message, 'error')
+    }
+    qc.invalidateQueries({ queryKey: ['deepbench'] })
+  }
+
+  const cancelDeepBench = async () => {
+    try {
+      await api('/scan/benchmark', 'DELETE')
+      toast('Benchmark cancelled', 'info')
+    } catch (e: any) {
+      toast(e.message, 'error')
+    }
+    setTimeout(() => qc.invalidateQueries({ queryKey: ['deepbench'] }), 800)
+  }
+
   const q = qs.data
   const ds = deep.data
-  const scanBusy = !!q?.running || !!tryingKey
+  const db = bench.data
+  const scanBusy = !!q?.running || !!db?.running || !!tryingKey
 
   // Build displayed preset rows: ranked scan results if available, plus any presets not yet tested while running
   const presetRows: Array<Preset & { scan?: PresetResult }> = useMemo(() => {
@@ -270,17 +296,58 @@ export default function Strategy() {
     return ok.length ? Math.round(ok.reduce((sum, r) => sum + r.ms, 0) / ok.length) : 0
   }, [q?.baselineSanityAvgMs, q?.baselineSanity])
 
-  const renderCdnChip = (res?: PresetResult) => {
+  const deepBaseCdnAvg = useMemo(() => {
+    if (db?.baselineSanityAvgMs) return db.baselineSanityAvgMs
+    const ok = (db?.baselineSanity || []).filter((r) => r.ok)
+    return ok.length ? Math.round(ok.reduce((sum, r) => sum + r.ms, 0) / ok.length) : 0
+  }, [db?.baselineSanityAvgMs, db?.baselineSanity])
+
+  const deepProgressPct = db?.total ? Math.min(100, Math.round((db.step / db.total) * 100)) : 0
+  const deepBlockedBaseline = db?.baseline?.filter((b) => !b.ok) || []
+  const deepOpenBaseline = db?.baseline?.filter((b) => b.ok) || []
+
+  const deepRows = useMemo(() => {
+    const cands = ds?.candidates || []
+    const byStrat = new Map<string, PresetResult>()
+    db?.results?.forEach((r) => byStrat.set(r.strategy, r))
+    const rows = cands.map((c: Candidate, origIdx: number) => {
+      const key = `deep-${origIdx}`
+      const benchRes = byStrat.get(c.strategy)
+      const liveRes = tryCache[key] || benchRes
+      return { c, origIdx, key, benchRes, liveRes }
+    })
+    if (db?.results?.length) {
+      rows.sort((a, b) => {
+        const ab = a.benchRes
+        const bb = b.benchRes
+        if (!!ab !== !!bb) return ab ? -1 : 1
+        if (ab && bb) {
+          if (!!ab.breaksNormal !== !!bb.breaksNormal) return ab.breaksNormal ? 1 : -1
+          if (ab.passed !== bb.passed) return bb.passed - ab.passed
+          if (ab.passed > 0 && ab.avgMs !== bb.avgMs) return ab.avgMs - bb.avgMs
+        }
+        return a.origIdx - b.origIdx
+      })
+    }
+    return rows
+  }, [ds?.candidates, db?.results, tryCache])
+
+  const bestDeepKey = useMemo(() => {
+    const winner = deepRows.find((r) => r.benchRes && !r.benchRes.error && r.benchRes.passed > 0 && !r.benchRes.breaksNormal)
+    return winner?.key ?? null
+  }, [deepRows])
+
+  const renderCdnChip = (res?: PresetResult, refBaseCdnAvg = baseCdnAvg) => {
     const s = sanitySummary(res)
     if (!s || !res || res.error) return null
-    const delta = baseCdnAvg > 0 && s.avgMs > 0 ? s.avgMs - baseCdnAvg : 0
+    const delta = refBaseCdnAvg > 0 && s.avgMs > 0 ? s.avgMs - refBaseCdnAvg : 0
     const deltaText =
-      baseCdnAvg > 0 && s.avgMs > 0 && delta !== 0
+      refBaseCdnAvg > 0 && s.avgMs > 0 && delta !== 0
         ? ` (${delta > 0 ? '+' : ''}${delta} ms)`
         : ''
     const color = res.breaksNormal
       ? 'error'
-      : baseCdnAvg > 0 && s.avgMs - baseCdnAvg >= 150
+      : refBaseCdnAvg > 0 && s.avgMs - refBaseCdnAvg >= 150
         ? 'warning'
         : 'success'
     const label = s.avgMs > 0
@@ -660,7 +727,7 @@ export default function Strategy() {
                 </Stack>
               ) : (
                 <Stack spacing={2}>
-                  <Box>
+                  <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', gap: 1.5 }} useFlexGap>
                     <Button
                       variant="outlined"
                       color="warning"
@@ -670,34 +737,160 @@ export default function Strategy() {
                     >
                       Start Deep Scan
                     </Button>
-                  </Box>
-                  {!!ds?.candidates?.length && (
+                    {!!ds?.candidates?.length && (db?.running ? (
+                      <Button
+                        variant="outlined"
+                        color="error"
+                        startIcon={<CancelIcon />}
+                        onClick={cancelDeepBench}
+                      >
+                        Cancel benchmark
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="contained"
+                        startIcon={<BoltIcon />}
+                        onClick={startDeepBench}
+                        disabled={scanBusy || (!domains.trim() && !ds?.domains)}
+                      >
+                        Benchmark all (no disruption)
+                      </Button>
+                    ))}
+                  </Stack>
+
+                  {db?.running && (
+                    <Box>
+                      <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 0.75 }}>
+                        <Typography variant="body2" color="text.secondary">
+                          {db.currentName || 'Preparing isolated benchmark…'}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          {Math.min(db.step + 1, db.total)} / {db.total}
+                        </Typography>
+                      </Stack>
+                      <LinearProgress variant="determinate" value={deepProgressPct} />
+                    </Box>
+                  )}
+
+                  {db?.error && (
+                    <Alert severity="error">{db.error}</Alert>
+                  )}
+
+                  {!!db?.baseline?.length && (
+                    <Alert severity={deepBlockedBaseline.length ? 'info' : 'success'}>
+                      {deepBlockedBaseline.length > 0 ? (
+                        <>
+                          Without bypass: <strong>{deepBlockedBaseline.map((b) => b.domain).join(', ')}</strong> blocked
+                          {deepOpenBaseline.length > 0 && ` · ${deepOpenBaseline.map((b) => b.domain).join(', ')} already reachable`}
+                          {deepBaseCdnAvg > 0 && ` · CDN baseline ${deepBaseCdnAvg} ms`}.
+                        </>
+                      ) : (
+                        <>
+                          Without bypass: all tested sites ({deepOpenBaseline.map((b) => b.domain).join(', ')}) were already reachable directly
+                          {deepBaseCdnAvg > 0 && ` · CDN baseline ${deepBaseCdnAvg} ms`}.
+                        </>
+                      )}
+                      {db?.baselineSanity && db.baselineSanity.length > 0 && (
+                        <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+                          <Typography variant="caption" color="text.secondary" sx={{ minWidth: 32 }}>
+                            CDN
+                          </Typography>
+                          <ProbeChips results={db.baselineSanity} failColor="error" />
+                        </Stack>
+                      )}
+                    </Alert>
+                  )}
+
+                  {db?.finished && !db.running && !!ds?.candidates?.length && (
+                    <Typography variant="caption" color="text.secondary">
+                      Last benchmark: {new Date(db.finished).toLocaleString()} · {db.domains}
+                    </Typography>
+                  )}
+
+                  {!!deepRows.length && (
                     <List disablePadding>
-                      {ds.candidates.map((c: Candidate, i: number) => {
-                        const key = `deep-${i}`
+                      {deepRows.map(({ c, origIdx, key, liveRes }) => {
                         const isCurrent = c.strategy === current
+                        const isBest = key === bestDeepKey
+                        const isTrying = tryingKey === key
+                        const failedSanity = (liveRes?.sanity || []).filter((s) => !s.ok).map((s) => s.domain)
                         return (
                           <ListItem key={key} divider disableGutters sx={{ display: 'block', py: 1.5 }}>
                             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
                               <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flex: 1, flexWrap: 'wrap' }} useFlexGap>
-                                <Typography sx={{ fontWeight: 600 }}>#{i + 1} {describeStrategy(c.strategy)}</Typography>
+                                <Typography sx={{ fontWeight: 600 }}>#{origIdx + 1} {describeStrategy(c.strategy)}</Typography>
+                                {isBest && <Chip size="small" color="success" label="Best" />}
+                                {isCurrent && <Chip size="small" color="primary" label="Active" />}
+                                {liveRes?.breaksNormal && <Chip size="small" color="error" label="Breaks normal sites" />}
+                                {liveRes && !liveRes.error && (
+                                  <Chip
+                                    size="small"
+                                    variant="outlined"
+                                    color={liveRes.passed === liveRes.total ? 'success' : liveRes.passed > 0 ? 'warning' : 'default'}
+                                    label={
+                                      liveRes.passed > 0
+                                        ? `${liveRes.passed}/${liveRes.total} sites · ${liveRes.avgMs} ms`
+                                        : `0/${liveRes.total} sites`
+                                    }
+                                  />
+                                )}
+                                {renderCdnChip(liveRes, deepBaseCdnAvg)}
                                 {c.coverage.map((cv) => (
                                   <Chip key={cv} size="small" label={cv} color={/(\d+)\/\1$/.test(cv) ? 'success' : 'default'} variant="outlined" />
                                 ))}
                               </Stack>
-                              <Stack direction="row" spacing={1}>
+                              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
                                 <Button size="small" color="inherit" onClick={() => setOpenFlags((prev) => ({ ...prev, [key]: !prev[key] }))}>
                                   {openFlags[key] ? 'Hide flags' : 'Flags'}
                                 </Button>
-                                {isCurrent ? (
-                                  <Chip size="small" color="primary" label="Active" />
-                                ) : (
-                                  <Button size="small" variant="outlined" disabled={!!applying} onClick={() => apply(c.strategy)}>
-                                    Apply
-                                  </Button>
-                                )}
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  startIcon={<PlayIcon />}
+                                  disabled={scanBusy || !domains.trim()}
+                                  onClick={() => tryOne(key, c.strategy)}
+                                >
+                                  {isTrying ? 'Testing…' : 'Test'}
+                                </Button>
+                                <Button
+                                  size="small"
+                                  variant={isBest && !isCurrent ? 'contained' : 'outlined'}
+                                  color={liveRes?.breaksNormal ? 'warning' : 'primary'}
+                                  disabled={isCurrent || !!applying}
+                                  onClick={() => apply(c.strategy)}
+                                >
+                                  {applying === c.strategy ? 'Applying…' : isCurrent ? 'Active' : 'Apply'}
+                                </Button>
                               </Stack>
                             </Stack>
+
+                            {liveRes?.breaksNormal && (
+                              <Alert severity="warning" sx={{ mt: 1 }}>
+                                Breaks normal site(s): {failedSanity.join(', ') || 'nearby CDN'} — avoid this strategy.
+                              </Alert>
+                            )}
+
+                            {liveRes?.error && (
+                              <Alert severity="error" sx={{ mt: 1 }}>
+                                {liveRes.error}
+                              </Alert>
+                            )}
+
+                            {liveRes && !liveRes.error && liveRes.results?.length > 0 && (
+                              <Box sx={{ mt: 1 }}>
+                                <ProbeChips results={liveRes.results} />
+                              </Box>
+                            )}
+
+                            {liveRes && !liveRes.error && liveRes.sanity && liveRes.sanity.length > 0 && (
+                              <Stack direction="row" spacing={1} sx={{ mt: 0.75, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+                                <Typography variant="caption" color="text.secondary" sx={{ minWidth: 32 }}>
+                                  CDN
+                                </Typography>
+                                <ProbeChips results={liveRes.sanity} failColor="error" />
+                              </Stack>
+                            )}
+
                             <Collapse in={!!openFlags[key]}>
                               <Box sx={{ mt: 1 }}>
                                 <Mono>{c.strategy}</Mono>

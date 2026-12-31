@@ -450,23 +450,22 @@ func runIsolatedStrategy(ctx context.Context, zapretDir string, testQnum int, st
 // ---------------- manager ----------------
 
 type quickScanMgr struct {
-	mu     sync.Mutex
-	state  quickScanState
-	loaded bool
-	cancel context.CancelFunc
-	trying bool
+	mu          sync.Mutex
+	state       quickScanState
+	loaded      bool
+	bench       quickScanState
+	benchLoaded bool
+	cancel      context.CancelFunc
+	trying      bool
 }
 
 func newQuickScanMgr() *quickScanMgr { return &quickScanMgr{} }
 
 func quickScanPath() string { return p("quickscan.json") }
+func deepBenchPath() string { return p("deepbench.json") }
 
-func (q *quickScanMgr) loadLocked() {
-	if q.loaded {
-		return
-	}
-	q.loaded = true
-	b, err := os.ReadFile(quickScanPath())
+func loadStateFile(path string, dst *quickScanState) {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
@@ -474,19 +473,35 @@ func (q *quickScanMgr) loadLocked() {
 	if json.Unmarshal(b, &st) == nil {
 		st.Running = false
 		st.CurrentName = ""
-		q.state = st
+		*dst = st
 	}
 }
 
-func (q *quickScanMgr) saveLocked() {
-	b, err := json.MarshalIndent(q.state, "", "  ")
+func saveStateFile(path string, st quickScanState) {
+	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return
 	}
-	tmp := quickScanPath() + ".tmp"
+	tmp := path + ".tmp"
 	if os.WriteFile(tmp, b, 0644) == nil {
-		_ = os.Rename(tmp, quickScanPath())
+		_ = os.Rename(tmp, path)
 	}
+}
+
+func (q *quickScanMgr) loadLocked() {
+	if q.loaded {
+		return
+	}
+	q.loaded = true
+	loadStateFile(quickScanPath(), &q.state)
+}
+
+func (q *quickScanMgr) loadBenchLocked() {
+	if q.benchLoaded {
+		return
+	}
+	q.benchLoaded = true
+	loadStateFile(deepBenchPath(), &q.bench)
 }
 
 func cloneState(st quickScanState) quickScanState {
@@ -511,6 +526,24 @@ func (q *quickScanMgr) State() quickScanState {
 		q.state.Domains = scanDomains()
 	}
 	return cloneState(q.state)
+}
+
+func (q *quickScanMgr) BenchState() quickScanState {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.loadBenchLocked()
+	return cloneState(q.bench)
+}
+
+func (q *quickScanMgr) ClearBench() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.loadBenchLocked()
+	if q.bench.Running {
+		return
+	}
+	q.bench = quickScanState{}
+	_ = os.Remove(deepBenchPath())
 }
 
 func parseDomainsInput(raw string) ([]string, error) {
@@ -627,7 +660,8 @@ func (q *quickScanMgr) Start(domainsRaw string) (quickScanState, error) {
 	}
 	q.mu.Lock()
 	q.loadLocked()
-	if q.state.Running || q.trying {
+	q.loadBenchLocked()
+	if q.state.Running || q.bench.Running || q.trying {
 		q.mu.Unlock()
 		return quickScanState{}, fmt.Errorf("a quick test is already running")
 	}
@@ -648,26 +682,76 @@ func (q *quickScanMgr) Start(domainsRaw string) (quickScanState, error) {
 	snap := cloneState(q.state)
 	q.mu.Unlock()
 
-	go q.run(ctx, zapretDir, wanIf, testQnum, domains)
+	go q.runBatch(ctx, zapretDir, wanIf, testQnum, domains, strategyPresets, &q.state, quickScanPath())
 	return snap, nil
 }
 
-func (q *quickScanMgr) run(ctx context.Context, zapretDir, wanIf string, testQnum int, domains []string) {
+func (q *quickScanMgr) StartBench(domainsRaw string) (quickScanState, error) {
+	domains, err := parseDomainsInput(domainsRaw)
+	if err != nil {
+		return quickScanState{}, err
+	}
+	cands := parseCandidates(bcSummary(), 20)
+	if len(cands) == 0 {
+		return quickScanState{}, fmt.Errorf("no deep scan candidates found")
+	}
+	zapretDir, wanIf, testQnum, err := resolveRuntimeParams()
+	if err != nil {
+		return quickScanState{}, err
+	}
+	presets := make([]strategyPreset, 0, len(cands))
+	for i, c := range cands {
+		presets = append(presets, strategyPreset{
+			ID:       fmt.Sprintf("deep-%d", i),
+			Name:     fmt.Sprintf("Candidate #%d", i+1),
+			Strategy: c.Strategy,
+		})
+	}
+
+	q.mu.Lock()
+	q.loadLocked()
+	q.loadBenchLocked()
+	if q.state.Running || q.bench.Running || q.trying {
+		q.mu.Unlock()
+		return quickScanState{}, fmt.Errorf("a quick test is already running")
+	}
+	domainsStr := strings.Join(domains, " ")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	q.cancel = cancel
+	q.bench = quickScanState{
+		Running:     true,
+		Step:        0,
+		Total:       len(presets) + 1,
+		CurrentName: "Checking baseline (without bypass)",
+		Domains:     domainsStr,
+		Baseline:    []probeResult{},
+		Results:     []presetResult{},
+	}
+	snap := cloneState(q.bench)
+	q.mu.Unlock()
+
+	go q.runBatch(ctx, zapretDir, wanIf, testQnum, domains, presets, &q.bench, deepBenchPath())
+	return snap, nil
+}
+
+func (q *quickScanMgr) runBatch(ctx context.Context, zapretDir, wanIf string, testQnum int, domains []string, presets []strategyPreset, st *quickScanState, savePath string) {
 	defer func() {
 		cleanupTestFirewall()
 		q.mu.Lock()
-		q.state.Running = false
-		q.state.CurrentName = ""
-		q.state.Finished = time.Now().Format(time.RFC3339)
+		st.Running = false
+		st.CurrentName = ""
+		st.Finished = time.Now().Format(time.RFC3339)
 		q.cancel = nil
-		q.saveLocked()
+		snap := cloneState(*st)
 		q.mu.Unlock()
+		saveStateFile(savePath, snap)
 	}()
 
 	// Step 0: baseline without bypass (also check which sanity CDN sites work directly)
 	if err := setupTestFirewall(wanIf, testQnum, false); err != nil {
 		q.mu.Lock()
-		q.state.Error = err.Error()
+		st.Error = err.Error()
 		q.mu.Unlock()
 		return
 	}
@@ -683,25 +767,25 @@ func (q *quickScanMgr) run(ctx context.Context, zapretDir, wanIf string, testQnu
 	}
 	_, _, baseSanityAvg := summarizeProbes(baseSanity)
 	q.mu.Lock()
-	q.state.Baseline = base
-	q.state.BaselineSanity = baseSanity
-	q.state.BaselineSanityAvgMs = baseSanityAvg
-	q.state.Step = 1
+	st.Baseline = base
+	st.BaselineSanity = baseSanity
+	st.BaselineSanityAvgMs = baseSanityAvg
+	st.Step = 1
 	q.mu.Unlock()
 
-	// Steps 1..N: isolated test queue for all curated presets
+	// Steps 1..N: isolated test queue for all strategies in the batch
 	if err := setupTestFirewall(wanIf, testQnum, true); err != nil {
 		q.mu.Lock()
-		q.state.Error = err.Error()
+		st.Error = err.Error()
 		q.mu.Unlock()
 		return
 	}
-	for i, pr := range strategyPresets {
+	for i, pr := range presets {
 		if ctx.Err() != nil {
 			return
 		}
 		q.mu.Lock()
-		q.state.CurrentName = pr.Name
+		st.CurrentName = pr.Name
 		q.mu.Unlock()
 
 		allRes, err := runIsolatedStrategy(ctx, zapretDir, testQnum, pr.Strategy, combined)
@@ -728,9 +812,9 @@ func (q *quickScanMgr) run(ctx context.Context, zapretDir, wanIf string, testQnu
 			item.Passed, item.Total, item.AvgMs = summarizeProbes(res)
 		}
 		q.mu.Lock()
-		q.state.Results = append(q.state.Results, item)
-		sortPresetResults(q.state.Results)
-		q.state.Step = i + 2
+		st.Results = append(st.Results, item)
+		sortPresetResults(st.Results)
+		st.Step = i + 2
 		q.mu.Unlock()
 	}
 }
@@ -738,8 +822,18 @@ func (q *quickScanMgr) run(ctx context.Context, zapretDir, wanIf string, testQnu
 func (q *quickScanMgr) Cancel() error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.cancel == nil {
+	if !q.state.Running || q.cancel == nil {
 		return fmt.Errorf("no quick scan running")
+	}
+	q.cancel()
+	return nil
+}
+
+func (q *quickScanMgr) CancelBench() error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.bench.Running || q.cancel == nil {
+		return fmt.Errorf("no benchmark running")
 	}
 	q.cancel()
 	return nil
@@ -761,7 +855,8 @@ func (q *quickScanMgr) Try(ctx context.Context, strategy string, domainsRaw stri
 
 	q.mu.Lock()
 	q.loadLocked()
-	if q.state.Running || q.trying {
+	q.loadBenchLocked()
+	if q.state.Running || q.bench.Running || q.trying {
 		q.mu.Unlock()
 		return presetResult{}, fmt.Errorf("a quick test is already running")
 	}
