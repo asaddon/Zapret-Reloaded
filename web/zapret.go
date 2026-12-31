@@ -422,6 +422,7 @@ func cancelScan() error {
 var (
 	reCov  = regexp.MustCompile(`^([0-9]+)/([0-9]+) `)
 	reTest = regexp.MustCompile(`curl_test_([a-z0-9_]+)`)
+	reDom  = regexp.MustCompile(`^curl_test_[a-z0-9_]+ ipv[46] (\S+) :`)
 )
 
 // parseCandidates ranks strategies from a blockcheck2 summary by total successes
@@ -446,11 +447,16 @@ func parseCandidates(path string, limit int) []candidate {
 			order = append(order, s)
 		}
 		a.score += k
-		a.cov = append(a.cov, fmt.Sprintf("%s %d/%s", t, k, n))
+		if n == "" {
+			a.cov = append(a.cov, t)
+		} else {
+			a.cov = append(a.cov, fmt.Sprintf("%s %d/%s", t, k, n))
+		}
 	}
 	type fbKey struct{ s, t string }
 	fb := map[fbKey]int{}
 	var fbOrder []fbKey
+	doms := map[string]bool{}
 	have, cov := false, false
 	for _, l := range strings.Split(strings.ReplaceAll(string(b), "\r", ""), "\n") {
 		if strings.HasPrefix(l, "* COVERAGE") {
@@ -477,6 +483,9 @@ func parseCandidates(path string, limit int) []candidate {
 				have = true
 			}
 		} else if !strings.HasPrefix(l, "* ") {
+			if md := reDom.FindStringSubmatch(l); md != nil {
+				doms[md[1]] = true
+			}
 			key := fbKey{s, t}
 			if _, ok := fb[key]; !ok {
 				fbOrder = append(fbOrder, key)
@@ -485,8 +494,12 @@ func parseCandidates(path string, limit int) []candidate {
 		}
 	}
 	if !have {
+		denom := ""
+		if len(doms) > 0 {
+			denom = strconv.Itoa(len(doms))
+		}
 		for _, k := range fbOrder {
-			add(k.s, k.t, fb[k], "?")
+			add(k.s, k.t, fb[k], denom)
 		}
 	}
 	res := make([]candidate, 0, len(order))
