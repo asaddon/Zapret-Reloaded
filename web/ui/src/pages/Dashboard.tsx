@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Alert, Box, Button, Card, CardContent, Chip, Collapse, Grid, LinearProgress, Stack, Typography,
 } from '@mui/material'
@@ -7,8 +7,27 @@ import StopIcon from '@mui/icons-material/StopRounded'
 import RestartIcon from '@mui/icons-material/RestartAltRounded'
 import CodeIcon from '@mui/icons-material/CodeRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, describeStrategy, fmtBytes, fmtDuration, Preset, Status } from '../api'
+import { api, describeStrategy, fmtBytes, fmtDuration, Preset, Status, WatchdogState } from '../api'
 import { Mono, Section, StateChip, toast } from '../components'
+
+function watchdogChipMeta(st?: string): { label: string; color: 'success' | 'warning' | 'error' | 'info' | 'default' } {
+  switch (st) {
+    case 'healthy':
+      return { label: 'Healthy', color: 'success' }
+    case 'degraded':
+      return { label: 'Degraded', color: 'warning' }
+    case 'healing':
+      return { label: 'Healing…', color: 'info' }
+    case 'cooldown':
+      return { label: 'Cooldown', color: 'warning' }
+    case 'gave_up':
+      return { label: 'Gave up', color: 'error' }
+    case 'idle':
+      return { label: 'Waiting', color: 'info' }
+    default:
+      return { label: 'Disabled', color: 'default' }
+  }
+}
 
 function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
   return (
@@ -43,6 +62,30 @@ export default function Dashboard() {
   const [showFlags, setShowFlags] = useState(false)
   const st = useQuery({ queryKey: ['status'], queryFn: () => api<Status>('/status'), refetchInterval: 5000 })
   const presets = useQuery({ queryKey: ['presets'], queryFn: () => api<Preset[]>('/presets'), staleTime: Infinity })
+  const wd = useQuery({ queryKey: ['watchdog'], queryFn: () => api<WatchdogState>('/watchdog'), refetchInterval: 10000 })
+
+  const prevSample = useRef<{ ts: number; out?: number; inn?: number } | null>(null)
+  const [rates, setRates] = useState<{ outRate: number | null; inRate: number | null }>({ outRate: null, inRate: null })
+
+  const outPkts = st.data?.rules?.find((r) => r.chain === 'ZAPRET_RELOADED_OUT')?.packets
+  const inPkts = st.data?.rules?.find((r) => r.chain === 'ZAPRET_RELOADED_IN')?.packets
+
+  useEffect(() => {
+    if (outPkts === undefined && inPkts === undefined) return
+    const now = Date.now()
+    const prev = prevSample.current
+    if (prev) {
+      const dt = (now - prev.ts) / 1000
+      if (dt >= 1) {
+        const nextOut = prev.out !== undefined && outPkts !== undefined && outPkts >= prev.out ? Math.round((outPkts - prev.out) / dt) : null
+        const nextIn = prev.inn !== undefined && inPkts !== undefined && inPkts >= prev.inn ? Math.round((inPkts - prev.inn) / dt) : null
+        setRates({ outRate: nextOut, inRate: nextIn })
+        prevSample.current = { ts: now, out: outPkts, inn: inPkts }
+      }
+    } else {
+      prevSample.current = { ts: now, out: outPkts, inn: inPkts }
+    }
+  }, [outPkts, inPkts])
 
   const act = async (action: string) => {
     setBusy(action)
@@ -112,14 +155,26 @@ export default function Dashboard() {
           <Stat
             label="Outgoing queued"
             value={out ? out.packets.toLocaleString() : '—'}
-            hint={out ? `${fmtBytes(out.bytes)} processed` : 'no rules'}
+            hint={
+              out
+                ? rates.outRate !== null
+                  ? `${rates.outRate.toLocaleString()} pkts/s · ${fmtBytes(out.bytes)}`
+                  : `${fmtBytes(out.bytes)} processed`
+                : 'no rules'
+            }
           />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
           <Stat
             label="Incoming queued"
             value={inn ? inn.packets.toLocaleString() : '—'}
-            hint={inn ? `${fmtBytes(inn.bytes)} processed` : 'no rules'}
+            hint={
+              inn
+                ? rates.inRate !== null
+                  ? `${rates.inRate.toLocaleString()} pkts/s · ${fmtBytes(inn.bytes)}`
+                  : `${fmtBytes(inn.bytes)} processed`
+                : 'no rules'
+            }
           />
         </Grid>
       </Grid>
@@ -129,10 +184,33 @@ export default function Dashboard() {
           <Row k="WAN interface" v={s.wanIf || '?'} />
           <Row k="NFQUEUE number" v={s.queue} />
           <Row k="TCP ports" v={s.config.PORTS_TCP} />
+          <Row
+            k="QUIC (UDP 443)"
+            v={
+              s.blockQuic ? (
+                <Chip size="small" color="info" variant="outlined" label="Blocked (TCP fallback)" />
+              ) : (
+                'Allowed'
+              )
+            }
+          />
           <Row k="Scope" v={s.scope ? `only ${s.scope} (test mode)` : 'whole network'} />
           <Row
             k="Autostart"
             v={<StateChip on={s.autostart} onLabel="Enabled" offLabel="Disabled" />}
+          />
+          <Row
+            k="Watchdog"
+            v={
+              <Chip
+                size="small"
+                clickable
+                variant="outlined"
+                color={watchdogChipMeta(wd.data?.status).color}
+                label={watchdogChipMeta(wd.data?.status).label}
+                onClick={() => (window.location.hash = 'watchdog')}
+              />
+            }
           />
         </Stack>
       </Section>

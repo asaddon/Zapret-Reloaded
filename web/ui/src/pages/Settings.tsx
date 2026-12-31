@@ -42,13 +42,16 @@ export default function Settings() {
     }
   }, [stubborn.data])
 
+  const quicChanged = settings.data ? (vals.BLOCK_QUIC === '1' ? '1' : '0') !== (settings.data.BLOCK_QUIC === '1' ? '1' : '0') : false
   const changed = settings.data ? fields.filter((f) => (vals[f.key] ?? '') !== (settings.data[f.key] ?? '')) : []
+  const changeCount = changed.length + (quicChanged ? 1 : 0)
 
   const save = async () => {
     setBusy(true)
     try {
       const values: Record<string, string> = {}
       changed.forEach((f) => (values[f.key] = vals[f.key] ?? ''))
+      if (quicChanged) values.BLOCK_QUIC = vals.BLOCK_QUIC === '1' ? '1' : '0'
       await api('/settings', 'PUT', { values, restart })
       toast(restart ? 'Saved and restarted' : 'Saved')
       qc.invalidateQueries()
@@ -123,8 +126,22 @@ export default function Settings() {
           ))}
         </Grid>
         <Box sx={{ mt: 2 }}>
-          <Button variant="contained" disabled={!changed.length || busy} onClick={save}>
-            Save{changed.length ? ` (${changed.length})` : ''}
+          <FormControlLabel
+            control={
+              <Switch
+                checked={vals.BLOCK_QUIC === '1'}
+                onChange={(e) => setVals({ ...vals, BLOCK_QUIC: e.target.checked ? '1' : '0' })}
+              />
+            }
+            label="Block QUIC (UDP 443)"
+          />
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 5.5, mt: -0.5 }}>
+            Rejects outbound UDP 443 so browsers fall back to TCP 443 through Zapret-Reloaded instead of bypassing it over HTTP/3.
+          </Typography>
+        </Box>
+        <Box sx={{ mt: 2 }}>
+          <Button variant="contained" disabled={!changeCount || busy} onClick={save}>
+            Save{changeCount ? ` (${changeCount})` : ''}
           </Button>
         </Box>
       </Section>

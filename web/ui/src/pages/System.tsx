@@ -77,7 +77,7 @@ export default function System() {
             </Stack>
             {u.error && <Alert severity="warning">{u.error}</Alert>}
             {u.running && <LinearProgress />}
-            {!!u.log.length && <LogBox lines={u.log} height={200} />}
+            {!!(u.log || []).length && <LogBox lines={u.log} height={200} />}
           </Stack>
         )}
       </Section>

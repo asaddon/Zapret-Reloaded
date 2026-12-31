@@ -199,6 +199,7 @@ func fetchHTTPSViaIP(ctx context.Context, domain, ip string, tls12Only bool) dia
 	cfg := &tls.Config{
 		ServerName:         domain,
 		InsecureSkipVerify: true, // diagnostic only, mirrors curl -k
+		CurvePreferences:   []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384},
 	}
 	if tls12Only {
 		cfg.MaxVersion = tls.VersionTLS12
@@ -613,22 +614,40 @@ func diagnoseSite(ctx context.Context, rawDomain string) (diagResult, error) {
 	case res.HTTPS != nil && !res.HTTPS.OK:
 		switch res.HTTPS.Error {
 		case "connection reset", "tls_timeout", "tls_error":
-			res.Verdict = "dpi_block"
-			res.VerdictTitle = "DPI / TLS handshake blocked"
-			if res.HTTPS.Error == "tls_timeout" {
-				res.VerdictDetail = "TCP port 443 connects, but the TLS ClientHello stalled with no reply — classic DPI packet dropping."
-			} else {
-				res.VerdictDetail = "TCP port 443 connects, but the TLS handshake was reset or disrupted — classic DPI / SNI blocking."
-			}
 			if res.HTTPS.TLS12OK != nil && *res.HTTPS.TLS12OK {
+				switch {
+				case res.HTTPS.TLS12Code >= 500:
+					res.Verdict = "site_error"
+					res.VerdictTitle = fmt.Sprintf("Site server error over TLS 1.2 (HTTP %d)", res.HTTPS.TLS12Code)
+					res.VerdictDetail = fmt.Sprintf("Default TLS 1.3 handshake failed (%s), and TLS 1.2 connected cleanly but the site returned HTTP %d.", res.HTTPS.Error, res.HTTPS.TLS12Code)
+					res.Hints = append(res.Hints, "Wait and retry later — the issue is on the site's side.")
+				case res.HTTPS.TLS12Code == 403 || res.HTTPS.TLS12Code == 429:
+					res.Verdict = "site_block"
+					res.VerdictTitle = fmt.Sprintf("Blocked by the site over TLS 1.2 (HTTP %d)", res.HTTPS.TLS12Code)
+					res.VerdictDetail = fmt.Sprintf("Default TLS 1.3 handshake failed (%s), and TLS 1.2 reached the server but returned HTTP %d.", res.HTTPS.Error, res.HTTPS.TLS12Code)
+					res.Hints = append(res.Hints, "Try opening the site in a normal browser — this response came from the site itself.")
+				default:
+					res.Verdict = "works"
+					res.VerdictTitle = fmt.Sprintf("Reachable over TLS 1.2 (HTTP %d)", res.HTTPS.TLS12Code)
+					res.VerdictDetail = fmt.Sprintf("Default TLS 1.3 handshake failed (%s), but TLS 1.2 loaded cleanly over %s in %d ms.", res.HTTPS.Error, res.HTTPS.IP, res.HTTPS.TLS12Ms)
+					res.Hints = append(res.Hints,
+						"This site works over TLS 1.2 with your current Zapret-Reloaded setup.",
+						"If it still fails on a phone or PC: disable QUIC/HTTP3 (or toggle Block QUIC in Settings), flush device DNS cache, or check Traffic for a blocked CDN subdomain.",
+					)
+				}
+			} else {
+				res.Verdict = "dpi_block"
+				res.VerdictTitle = "DPI / TLS handshake blocked"
+				if res.HTTPS.Error == "tls_timeout" {
+					res.VerdictDetail = "TCP port 443 connects, but the TLS ClientHello stalled with no reply — classic DPI packet dropping."
+				} else {
+					res.VerdictDetail = "TCP port 443 connects, but the TLS handshake was reset or disrupted — classic DPI / SNI blocking."
+				}
 				res.Hints = append(res.Hints,
-					fmt.Sprintf("Good news: retrying with TLS 1.2 succeeded (HTTP %d in %d ms) — try adding this site to Stubborn sites or testing a TLS 1.2-friendly strategy.", res.HTTPS.TLS12Code, res.HTTPS.TLS12Ms),
+					"Use Quick Finder on the Strategy page to find a strategy that bypasses this site.",
+					"Or add it to Stubborn sites so it uses a stronger multi-profile strategy without slowing down normal traffic.",
 				)
 			}
-			res.Hints = append(res.Hints,
-				"Use Quick Finder on the Strategy page to find a strategy that bypasses this site.",
-				"Or add it to Stubborn sites so it uses a stronger multi-profile strategy without slowing down normal traffic.",
-			)
 		case "response_timeout":
 			res.Verdict = "error"
 			res.VerdictTitle = "Handshake succeeded, response timed out"

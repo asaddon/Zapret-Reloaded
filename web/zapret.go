@@ -73,7 +73,7 @@ func detached(logPath string, env []string, name string, args ...string) (int, e
 
 const defaultStubbornStrategy = "--lua-desync=wssize_fixer:wsize=1:scale=6:cutoff=d2 --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+4:seqovl=sniext+3"
 
-var configKeys = []string{"ZAPRET_DIR", "QNUM", "DESYNC_MARK", "WAN_IF", "PORTS_TCP", "PKT_OUT", "PKT_IN", "HOSTLIST_EXCLUDE", "HOSTLIST_STUBBORN", "STUBBORN_STRATEGY", "SCOPE_IP", "STRATEGY"}
+var configKeys = []string{"ZAPRET_DIR", "QNUM", "DESYNC_MARK", "WAN_IF", "PORTS_TCP", "BLOCK_QUIC", "PKT_OUT", "PKT_IN", "HOSTLIST_EXCLUDE", "HOSTLIST_STUBBORN", "STUBBORN_STRATEGY", "SCOPE_IP", "STRATEGY"}
 
 // readConfig sources the config with sh so values match what the control script sees
 func readConfig() (map[string]string, error) {
@@ -175,6 +175,8 @@ func validateSettings(v map[string]string) error {
 		switch k {
 		case "PORTS_TCP":
 			ok = rePorts.MatchString(val)
+		case "BLOCK_QUIC":
+			ok = val == "" || val == "0" || val == "1"
 		case "PKT_OUT", "PKT_IN":
 			ok = reInt.MatchString(val) && val != "0"
 		case "WAN_IF":
@@ -215,6 +217,7 @@ type status struct {
 	Strategy         string            `json:"strategy"`
 	StubbornCount    int               `json:"stubbornCount"`
 	StubbornStrategy string            `json:"stubbornStrategy,omitempty"`
+	BlockQuic        bool              `json:"blockQuic"`
 	Scope            string            `json:"scope"`
 	ScanRunning      bool              `json:"scanRunning"`
 	Router           map[string]string `json:"router"`
@@ -234,7 +237,7 @@ func getStatus() (status, error) {
 	if err != nil {
 		return status{}, err
 	}
-	s := status{WebVersion: version, Config: c, Queue: c["QNUM"], Strategy: c["STRATEGY"], Scope: c["SCOPE_IP"]}
+	s := status{WebVersion: version, Config: c, Queue: c["QNUM"], Strategy: c["STRATEGY"], BlockQuic: c["BLOCK_QUIC"] == "1", Scope: c["SCOPE_IP"]}
 	if b, err := os.ReadFile(p("version")); err == nil {
 		s.Version = strings.TrimSpace(string(b))
 	}
@@ -278,7 +281,7 @@ func getStatus() (status, error) {
 }
 
 func ruleCounters() []ruleCounter {
-	var res []ruleCounter
+	res := []ruleCounter{}
 	for _, ch := range []string{"ZAPRET_RELOADED_OUT", "ZAPRET_RELOADED_IN"} {
 		out, err := exec.Command("iptables", "-t", "mangle", "-L", ch, "-n", "-v", "-x").Output()
 		if err != nil {
@@ -383,7 +386,11 @@ func tailLines(path string, n int) []string {
 	if err != nil {
 		return []string{}
 	}
-	lines := strings.Split(strings.TrimRight(strings.ReplaceAll(string(b), "\r", ""), "\n"), "\n")
+	trimmed := strings.TrimRight(strings.ReplaceAll(string(b), "\r", ""), "\n")
+	if trimmed == "" {
+		return []string{}
+	}
+	lines := strings.Split(trimmed, "\n")
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}

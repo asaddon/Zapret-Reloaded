@@ -332,7 +332,7 @@ func (s *server) service(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": err == nil, "output": out})
 }
 
-var editableKeys = []string{"PORTS_TCP", "PKT_OUT", "PKT_IN", "WAN_IF", "SCOPE_IP", "STRATEGY"}
+var editableKeys = []string{"PORTS_TCP", "BLOCK_QUIC", "PKT_OUT", "PKT_IN", "WAN_IF", "SCOPE_IP", "STRATEGY"}
 
 func (s *server) getSettings(w http.ResponseWriter, r *http.Request) {
 	c, err := readConfig()

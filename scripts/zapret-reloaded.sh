@@ -28,6 +28,8 @@ DESYNC_MARK=0x60000000
 # empty = autodetect from nvram (ppp0 for PPPoE, else wan0 ifname)
 WAN_IF=
 PORTS_TCP=80,443
+# block outbound QUIC (UDP 443) so browsers fall back to TCP 443 (1=on, 0=off)
+BLOCK_QUIC=0
 # number of initial packets per connection to queue
 PKT_OUT=8
 PKT_IN=8
@@ -65,6 +67,7 @@ load_config()
 log() { logger -t zapret-reloaded "$*"; echo "$*"; }
 
 ipt() { iptables -t mangle "$@"; }
+iptf() { iptables -t filter "$@"; }
 
 fw_remove()
 {
@@ -80,6 +83,13 @@ fw_remove()
 		ipt -F $c 2>/dev/null
 		ipt -X $c 2>/dev/null
 	done
+	for t in FORWARD OUTPUT; do
+		while n=$(iptf -L $t --line-numbers -n 2>/dev/null | awk -v c="$CHAIN_QUIC" '$2 == c {print $1; exit}'); [ -n "$n" ]; do
+			iptf -D $t "$n" || break
+		done
+	done
+	iptf -F $CHAIN_QUIC 2>/dev/null
+	iptf -X $CHAIN_QUIC 2>/dev/null
 }
 
 fw_add()
@@ -102,6 +112,18 @@ fw_add()
 		ipt -A POSTROUTING -o "$WAN_IF" -p tcp -j $CHAIN_OUT
 		ipt -A INPUT -i "$WAN_IF" -p tcp -j $CHAIN_IN
 		ipt -A FORWARD -i "$WAN_IF" -p tcp -j $CHAIN_IN
+	fi
+	if [ "$BLOCK_QUIC" = 1 ]; then
+		iptf -N $CHAIN_QUIC || return 1
+		iptf -A $CHAIN_QUIC -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null || \
+			iptf -A $CHAIN_QUIC -p udp --dport 443 -j DROP
+		if [ -n "$SCOPE_IP" ]; then
+			iptf -I FORWARD 1 -o "$WAN_IF" -s "$SCOPE_IP" -p udp --dport 443 -j $CHAIN_QUIC
+			iptf -I OUTPUT 1 -o "$WAN_IF" -s "$SCOPE_IP" -p udp --dport 443 -j $CHAIN_QUIC
+		else
+			iptf -I FORWARD 1 -o "$WAN_IF" -p udp --dport 443 -j $CHAIN_QUIC
+			iptf -I OUTPUT 1 -o "$WAN_IF" -p udp --dport 443 -j $CHAIN_QUIC
+		fi
 	fi
 }
 
@@ -154,7 +176,7 @@ daemon_stop()
 
 DISABLED="$ADDON_DIR/disabled"
 
-init_chains() { CHAIN_OUT=${CHAIN}_OUT; CHAIN_IN=${CHAIN}_IN; }
+init_chains() { CHAIN_OUT=${CHAIN}_OUT; CHAIN_IN=${CHAIN}_IN; CHAIN_QUIC=${CHAIN}_QUIC; }
 
 web_start() { [ -x "$WEB" ] && [ -f "$ADDON_DIR/web.json" ] && "$WEB" start >/dev/null 2>&1; }
 web_stop()  { [ -x "$WEB" ] && "$WEB" stop >/dev/null 2>&1; }
