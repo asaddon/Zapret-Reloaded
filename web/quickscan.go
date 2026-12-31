@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -154,11 +155,39 @@ var strategyPresets = []strategyPreset{
 }
 
 type probeResult struct {
-	Domain string `json:"domain"`
-	OK     bool   `json:"ok"`
-	Code   int    `json:"code"`
-	Ms     int64  `json:"ms"`
-	Error  string `json:"error,omitempty"`
+	Domain     string `json:"domain"`
+	OK         bool   `json:"ok"`
+	Code       int    `json:"code"`
+	Ms         int64  `json:"ms"`
+	Error      string `json:"error,omitempty"`
+	TLSVersion string `json:"tlsVersion,omitempty"`
+	Location   string `json:"location,omitempty"`
+}
+
+type quickScanOpts struct {
+	Confirm     int    `json:"confirm"`
+	StopOnFirst bool   `json:"stopOnFirst"`
+	TLSMode     string `json:"tlsMode"`
+	UseWinners  *bool  `json:"useWinners"`
+}
+
+func normalizeOpts(o quickScanOpts) quickScanOpts {
+	if o.Confirm < 1 {
+		o.Confirm = 1
+	}
+	if o.Confirm > 3 {
+		o.Confirm = 3
+	}
+	switch o.TLSMode {
+	case "1.2", "1.3":
+	default:
+		o.TLSMode = "auto"
+	}
+	if o.UseWinners == nil {
+		t := true
+		o.UseWinners = &t
+	}
+	return o
 }
 
 type presetResult struct {
@@ -185,6 +214,9 @@ type quickScanState struct {
 	Total               int            `json:"total"`
 	CurrentName         string         `json:"currentName"`
 	Domains             string         `json:"domains"`
+	Confirm             int            `json:"confirm,omitempty"`
+	TLSMode             string         `json:"tlsMode,omitempty"`
+	StopOnFirst         bool           `json:"stopOnFirst,omitempty"`
 	Baseline            []probeResult  `json:"baseline"`
 	BaselineSanity      []probeResult  `json:"baselineSanity,omitempty"`
 	BaselineSanityAvgMs int64          `json:"baselineSanityAvgMs,omitempty"`
@@ -309,9 +341,13 @@ func shortProbeErr(err error) string {
 }
 
 func probeDomainsMarked(ctx context.Context, domains []string) []probeResult {
-	dialer := &net.Dialer{
-		Timeout: 4 * time.Second,
-		Control: func(network, address string, c syscall.RawConn) error {
+	return probeDomains(ctx, domains, true, "auto")
+}
+
+func probeDomains(ctx context.Context, domains []string, marked bool, tlsMode string) []probeResult {
+	dialer := &net.Dialer{Timeout: 4 * time.Second}
+	if marked {
+		dialer.Control = func(network, address string, c syscall.RawConn) error {
 			var sockErr error
 			if err := c.Control(func(fd uintptr) {
 				sockErr = setSocketMark(fd, testTagMark)
@@ -319,13 +355,21 @@ func probeDomainsMarked(ctx context.Context, domains []string) []probeResult {
 				return err
 			}
 			return sockErr
-		},
+		}
+	}
+	var tlsCfg *tls.Config
+	switch tlsMode {
+	case "1.2":
+		tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12}
+	case "1.3":
+		tlsCfg = &tls.Config{MinVersion: tls.VersionTLS13}
 	}
 	tr := &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(dctx context.Context, _, addr string) (net.Conn, error) {
 			return dialer.DialContext(dctx, "tcp4", addr)
 		},
+		TLSClientConfig:     tlsCfg,
 		TLSHandshakeTimeout: 4 * time.Second,
 	}
 	defer tr.CloseIdleConnections()
@@ -361,8 +405,25 @@ func probeDomainsMarked(ctx context.Context, domains []string) []probeResult {
 			}
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 			_ = resp.Body.Close()
+			tlsVer := ""
+			if resp.TLS != nil {
+				switch resp.TLS.Version {
+				case tls.VersionTLS13:
+					tlsVer = "1.3"
+				case tls.VersionTLS12:
+					tlsVer = "1.2"
+				case tls.VersionTLS11:
+					tlsVer = "1.1"
+				case tls.VersionTLS10:
+					tlsVer = "1.0"
+				}
+			}
+			loc := ""
+			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+				loc = resp.Header.Get("Location")
+			}
 			ok := resp.StatusCode >= 100 && resp.StatusCode < 600
-			out[i] = probeResult{Domain: d, OK: ok, Code: resp.StatusCode, Ms: ms}
+			out[i] = probeResult{Domain: d, OK: ok, Code: resp.StatusCode, Ms: ms, TLSVersion: tlsVer, Location: loc}
 		}(i, d)
 	}
 	wg.Wait()
@@ -398,6 +459,10 @@ func tokenizeStrategy(s string) ([]string, error) {
 }
 
 func runIsolatedStrategy(ctx context.Context, zapretDir string, testQnum int, strategy string, domains []string) ([]probeResult, error) {
+	return runIsolatedStrategyOpts(ctx, zapretDir, testQnum, strategy, domains, "auto")
+}
+
+func runIsolatedStrategyOpts(ctx context.Context, zapretDir string, testQnum int, strategy string, domains []string, tlsMode string) ([]probeResult, error) {
 	tokens, err := tokenizeStrategy(strategy)
 	if err != nil {
 		return nil, err
@@ -448,10 +513,99 @@ func runIsolatedStrategy(ctx context.Context, zapretDir string, testQnum int, st
 		return nil, ctx.Err()
 	}
 
-	res := probeDomainsMarked(ctx, domains)
+	res := probeDomains(ctx, domains, true, tlsMode)
 	_ = cmd.Process.Kill()
 	<-waitCh
 	return res, nil
+}
+
+// ---------------- remembered winners ----------------
+
+func winnersPath() string { return p("winners.json") }
+
+func loadWinners() []strategyPreset {
+	b, err := os.ReadFile(winnersPath())
+	if err != nil {
+		return []strategyPreset{}
+	}
+	var out []strategyPreset
+	if json.Unmarshal(b, &out) != nil {
+		return []strategyPreset{}
+	}
+	return out
+}
+
+func saveWinner(pr strategyPreset) {
+	pr.Strategy = strings.TrimSpace(pr.Strategy)
+	if pr.Strategy == "" {
+		return
+	}
+	existing := loadWinners()
+	next := []strategyPreset{pr}
+	for _, w := range existing {
+		if strings.TrimSpace(w.Strategy) == pr.Strategy {
+			continue
+		}
+		next = append(next, w)
+		if len(next) >= 10 {
+			break
+		}
+	}
+	b, err := json.MarshalIndent(next, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := winnersPath() + ".tmp"
+	if os.WriteFile(tmp, b, 0644) == nil {
+		_ = os.Rename(tmp, winnersPath())
+	}
+}
+
+func clearWinners() error {
+	err := os.Remove(winnersPath())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
+func mergeWithWinners(base []strategyPreset) []strategyPreset {
+	winners := loadWinners()
+	if len(winners) == 0 {
+		return base
+	}
+	seen := make(map[string]bool, len(base)+len(winners))
+	out := make([]strategyPreset, 0, len(base)+len(winners))
+	byStrat := make(map[string]strategyPreset, len(base))
+	for _, p := range base {
+		byStrat[strings.TrimSpace(p.Strategy)] = p
+	}
+	for _, w := range winners {
+		key := strings.TrimSpace(w.Strategy)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		if match, ok := byStrat[key]; ok {
+			out = append(out, match)
+		} else {
+			if w.ID == "" {
+				w.ID = fmt.Sprintf("winner-%d", len(out))
+			}
+			if w.Name == "" {
+				w.Name = "Previous winner"
+			}
+			out = append(out, w)
+		}
+	}
+	for _, p := range base {
+		key := strings.TrimSpace(p.Strategy)
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // ---------------- manager ----------------
@@ -464,6 +618,25 @@ type quickScanMgr struct {
 	benchLoaded bool
 	cancel      context.CancelFunc
 	trying      bool
+	extBusy     bool
+}
+
+func (q *quickScanMgr) AcquireTestSlot() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.loadLocked()
+	q.loadBenchLocked()
+	if q.state.Running || q.bench.Running || q.trying || q.extBusy {
+		return false
+	}
+	q.extBusy = true
+	return true
+}
+
+func (q *quickScanMgr) ReleaseTestSlot() {
+	q.mu.Lock()
+	q.extBusy = false
+	q.mu.Unlock()
 }
 
 func newQuickScanMgr() *quickScanMgr { return &quickScanMgr{} }
@@ -656,7 +829,8 @@ func sortPresetResults(res []presetResult) {
 	})
 }
 
-func (q *quickScanMgr) Start(domainsRaw string) (quickScanState, error) {
+func (q *quickScanMgr) Start(domainsRaw string, opts quickScanOpts) (quickScanState, error) {
+	opts = normalizeOpts(opts)
 	domains, err := parseDomainsInput(domainsRaw)
 	if err != nil {
 		return quickScanState{}, err
@@ -665,10 +839,14 @@ func (q *quickScanMgr) Start(domainsRaw string) (quickScanState, error) {
 	if err != nil {
 		return quickScanState{}, err
 	}
+	presets := strategyPresets
+	if *opts.UseWinners {
+		presets = mergeWithWinners(strategyPresets)
+	}
 	q.mu.Lock()
 	q.loadLocked()
 	q.loadBenchLocked()
-	if q.state.Running || q.bench.Running || q.trying {
+	if q.state.Running || q.bench.Running || q.trying || q.extBusy {
 		q.mu.Unlock()
 		return quickScanState{}, fmt.Errorf("a quick test is already running")
 	}
@@ -680,16 +858,19 @@ func (q *quickScanMgr) Start(domainsRaw string) (quickScanState, error) {
 	q.state = quickScanState{
 		Running:     true,
 		Step:        0,
-		Total:       len(strategyPresets) + 1,
+		Total:       len(presets) + 1,
 		CurrentName: "Checking baseline (without bypass)",
 		Domains:     domainsStr,
+		Confirm:     opts.Confirm,
+		TLSMode:     opts.TLSMode,
+		StopOnFirst: opts.StopOnFirst,
 		Baseline:    []probeResult{},
 		Results:     []presetResult{},
 	}
 	snap := cloneState(q.state)
 	q.mu.Unlock()
 
-	go q.runBatch(ctx, zapretDir, wanIf, testQnum, domains, strategyPresets, &q.state, quickScanPath())
+	go q.runBatch(ctx, zapretDir, wanIf, testQnum, domains, presets, &q.state, quickScanPath(), opts, true)
 	return snap, nil
 }
 
@@ -718,7 +899,7 @@ func (q *quickScanMgr) StartBench(domainsRaw string) (quickScanState, error) {
 	q.mu.Lock()
 	q.loadLocked()
 	q.loadBenchLocked()
-	if q.state.Running || q.bench.Running || q.trying {
+	if q.state.Running || q.bench.Running || q.trying || q.extBusy {
 		q.mu.Unlock()
 		return quickScanState{}, fmt.Errorf("a quick test is already running")
 	}
@@ -738,11 +919,76 @@ func (q *quickScanMgr) StartBench(domainsRaw string) (quickScanState, error) {
 	snap := cloneState(q.bench)
 	q.mu.Unlock()
 
-	go q.runBatch(ctx, zapretDir, wanIf, testQnum, domains, presets, &q.bench, deepBenchPath())
+	go q.runBatch(ctx, zapretDir, wanIf, testQnum, domains, presets, &q.bench, deepBenchPath(), normalizeOpts(quickScanOpts{}), false)
 	return snap, nil
 }
 
-func (q *quickScanMgr) runBatch(ctx context.Context, zapretDir, wanIf string, testQnum int, domains []string, presets []strategyPreset, st *quickScanState, savePath string) {
+func probeWithConfirm(ctx context.Context, zapretDir string, testQnum int, strategy string, domains, sanity []string, opts quickScanOpts) (res, sanityRes []probeResult, err error) {
+	combined := combineDomains(domains, sanity)
+	allRes, err := runIsolatedStrategyOpts(ctx, zapretDir, testQnum, strategy, combined, opts.TLSMode)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, sanityRes = splitProbeResults(allRes, domains, sanity)
+	if opts.Confirm <= 1 {
+		return res, sanityRes, nil
+	}
+	allPassed := true
+	for _, r := range res {
+		if !r.OK {
+			allPassed = false
+			break
+		}
+	}
+	if !allPassed {
+		return res, sanityRes, nil
+	}
+	// Re-probe to filter out flaky strategies (like intermittent SYN-data resets)
+	sumMs := make([]int64, len(res))
+	okCnt := make([]int, len(res))
+	for i, r := range res {
+		if r.OK {
+			sumMs[i] += r.Ms
+			okCnt[i]++
+		}
+	}
+	for round := 2; round <= opts.Confirm; round++ {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		rAll, rErr := runIsolatedStrategyOpts(ctx, zapretDir, testQnum, strategy, combined, opts.TLSMode)
+		if rErr != nil {
+			return nil, nil, rErr
+		}
+		rRes, rSan := splitProbeResults(rAll, domains, sanity)
+		for i, rr := range rRes {
+			if i >= len(res) {
+				break
+			}
+			if rr.OK {
+				sumMs[i] += rr.Ms
+				okCnt[i]++
+			} else {
+				res[i].OK = false
+				res[i].Code = rr.Code
+				res[i].Error = rr.Error
+			}
+		}
+		for i, sr := range rSan {
+			if i < len(sanityRes) && !sr.OK {
+				sanityRes[i] = sr
+			}
+		}
+	}
+	for i := range res {
+		if okCnt[i] > 0 {
+			res[i].Ms = sumMs[i] / int64(okCnt[i])
+		}
+	}
+	return res, sanityRes, nil
+}
+
+func (q *quickScanMgr) runBatch(ctx context.Context, zapretDir, wanIf string, testQnum int, domains []string, presets []strategyPreset, st *quickScanState, savePath string, opts quickScanOpts, rememberWinner bool) {
 	defer func() {
 		cleanupTestFirewall()
 		q.mu.Lock()
@@ -753,6 +999,18 @@ func (q *quickScanMgr) runBatch(ctx context.Context, zapretDir, wanIf string, te
 		snap := cloneState(*st)
 		q.mu.Unlock()
 		saveStateFile(savePath, snap)
+		if rememberWinner && len(snap.Results) > 0 {
+			best := snap.Results[0]
+			if !best.BreaksNormal && best.Passed > 0 && best.Passed == best.Total {
+				saveWinner(strategyPreset{
+					ID:          best.ID,
+					Name:        best.Name,
+					Description: best.Description,
+					Strategy:    best.Strategy,
+					Advanced:    best.Advanced,
+				})
+			}
+		}
 	}()
 
 	// Step 0: baseline without bypass (also check which sanity CDN sites work directly)
@@ -763,7 +1021,7 @@ func (q *quickScanMgr) runBatch(ctx context.Context, zapretDir, wanIf string, te
 		return
 	}
 	combined := combineDomains(domains, sanityDomains)
-	baseAll := probeDomainsMarked(ctx, combined)
+	baseAll := probeDomains(ctx, combined, true, opts.TLSMode)
 	if ctx.Err() != nil {
 		return
 	}
@@ -795,7 +1053,7 @@ func (q *quickScanMgr) runBatch(ctx context.Context, zapretDir, wanIf string, te
 		st.CurrentName = pr.Name
 		q.mu.Unlock()
 
-		allRes, err := runIsolatedStrategy(ctx, zapretDir, testQnum, pr.Strategy, combined)
+		res, sanityRes, err := probeWithConfirm(ctx, zapretDir, testQnum, pr.Strategy, domains, sanityDomains, opts)
 		if ctx.Err() != nil {
 			return
 		}
@@ -811,7 +1069,6 @@ func (q *quickScanMgr) runBatch(ctx context.Context, zapretDir, wanIf string, te
 			item.Error = err.Error()
 			item.Results = []probeResult{}
 		} else {
-			res, sanityRes := splitProbeResults(allRes, domains, sanityDomains)
 			item.Results = res
 			item.Sanity = sanityRes
 			item.SanityPassed, item.SanityTotal, item.SanityAvgMs = summarizeProbes(sanityRes)
@@ -823,7 +1080,71 @@ func (q *quickScanMgr) runBatch(ctx context.Context, zapretDir, wanIf string, te
 		sortPresetResults(st.Results)
 		st.Step = i + 2
 		q.mu.Unlock()
+
+		if opts.StopOnFirst && !item.BreaksNormal && item.Total > 0 && item.Passed == item.Total {
+			return
+		}
 	}
+}
+
+// FindReplacementStrategy is used by Watchdog to find a safe confirmed strategy in isolation.
+func (q *quickScanMgr) FindReplacementStrategy(ctx context.Context, domains []string) (*presetResult, error) {
+	if !q.AcquireTestSlot() {
+		return nil, fmt.Errorf("busy")
+	}
+	defer func() {
+		cleanupTestFirewall()
+		q.ReleaseTestSlot()
+	}()
+	zapretDir, wanIf, testQnum, err := resolveRuntimeParams()
+	if err != nil {
+		return nil, err
+	}
+	if err := setupTestFirewall(wanIf, testQnum, false); err != nil {
+		return nil, err
+	}
+	baseSanity := probeDomains(ctx, sanityDomains, true, "auto")
+	baseSanityOK := make(map[string]bool, len(baseSanity))
+	for _, r := range baseSanity {
+		baseSanityOK[r.Domain] = r.OK
+	}
+	if err := setupTestFirewall(wanIf, testQnum, true); err != nil {
+		return nil, err
+	}
+	opts := normalizeOpts(quickScanOpts{Confirm: 2, StopOnFirst: true})
+	var best *presetResult
+	for _, pr := range strategyPresets {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		res, sanityRes, rErr := probeWithConfirm(ctx, zapretDir, testQnum, pr.Strategy, domains, sanityDomains, opts)
+		if rErr != nil {
+			continue
+		}
+		breaks := checksBreakNormal(sanityRes, baseSanityOK)
+		passed, total, avgMs := summarizeProbes(res)
+		if !breaks && total > 0 && passed == total {
+			sPassed, sTotal, sAvg := summarizeProbes(sanityRes)
+			item := presetResult{
+				ID:           pr.ID,
+				Name:         pr.Name,
+				Description:  pr.Description,
+				Strategy:     pr.Strategy,
+				Advanced:     pr.Advanced,
+				Passed:       passed,
+				Total:        total,
+				AvgMs:        avgMs,
+				Results:      res,
+				Sanity:       sanityRes,
+				SanityPassed: sPassed,
+				SanityTotal:  sTotal,
+				SanityAvgMs:  sAvg,
+			}
+			best = &item
+			break
+		}
+	}
+	return best, nil
 }
 
 func (q *quickScanMgr) Cancel() error {
@@ -863,7 +1184,7 @@ func (q *quickScanMgr) Try(ctx context.Context, strategy string, domainsRaw stri
 	q.mu.Lock()
 	q.loadLocked()
 	q.loadBenchLocked()
-	if q.state.Running || q.bench.Running || q.trying {
+	if q.state.Running || q.bench.Running || q.trying || q.extBusy {
 		q.mu.Unlock()
 		return presetResult{}, fmt.Errorf("a quick test is already running")
 	}

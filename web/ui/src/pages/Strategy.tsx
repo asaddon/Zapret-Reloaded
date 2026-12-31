@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert, Box, Button, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle,
-  LinearProgress, List, ListItem, Paper, Stack, Tab, Tabs, TextField, ToggleButton,
-  ToggleButtonGroup, Tooltip, Typography,
+  FormControlLabel, LinearProgress, List, ListItem, Paper, Stack, Switch, Tab, Tabs, TextField,
+  ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material'
 import BoltIcon from '@mui/icons-material/BoltRounded'
 import SearchIcon from '@mui/icons-material/TravelExploreRounded'
@@ -283,6 +283,14 @@ export default function Strategy() {
     queryFn: () => api<QuickScanState>('/scan/benchmark'),
     refetchInterval: (q) => (q.state.data?.running ? 1500 : false),
   })
+  const winners = useQuery({
+    queryKey: ['winners'],
+    queryFn: () => api<Preset[]>('/quickscan/winners'),
+  })
+
+  const [confirmRounds, setConfirmRounds] = useState<number>(1)
+  const [tlsMode, setTlsMode] = useState<'auto' | '1.2' | '1.3'>('auto')
+  const [stopOnFirst, setStopOnFirst] = useState(false)
 
   const [subTab, setSubTab] = useState<SubTab>('quick')
   const tabInit = useRef(false)
@@ -306,6 +314,13 @@ export default function Strategy() {
 
   useEffect(() => {
     if (domainsInit.current) return
+    const prefill = sessionStorage.getItem('zr-prefill-domains')
+    if (prefill) {
+      sessionStorage.removeItem('zr-prefill-domains')
+      domainsInit.current = true
+      setDomains(prefill)
+      return
+    }
     const d = qs.data?.domains || deep.data?.domains
     if (d) {
       domainsInit.current = true
@@ -446,12 +461,29 @@ export default function Strategy() {
   const startQuickScan = async () => {
     try {
       setTryCache({})
-      await api('/quickscan', 'POST', { domains })
+      await api('/quickscan', 'POST', {
+        domains,
+        confirm: confirmRounds,
+        tlsMode,
+        stopOnFirst,
+        useWinners: true,
+      })
       toast('Quick scan started — your bypass stays active', 'info')
     } catch (e: any) {
       toast(e.message, 'error')
     }
     qc.invalidateQueries({ queryKey: ['quickscan'] })
+    qc.invalidateQueries({ queryKey: ['winners'] })
+  }
+
+  const forgetWinners = async () => {
+    try {
+      await api('/quickscan/winners', 'DELETE')
+      qc.invalidateQueries({ queryKey: ['winners'] })
+      toast('Cleared remembered winners')
+    } catch (e: any) {
+      toast(e.message, 'error')
+    }
   }
 
   const cancelQuickScan = async () => {
@@ -738,6 +770,59 @@ export default function Strategy() {
                     </Button>
                   )}
                 </Stack>
+              </Stack>
+
+              {/* Compact Discovery options */}
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                spacing={1.5}
+                sx={{ alignItems: { sm: 'center' }, flexWrap: 'wrap' }}
+                useFlexGap
+              >
+                <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                  <Typography variant="caption" color="text.secondary">
+                    Confirm
+                  </Typography>
+                  <ToggleButtonGroup
+                    size="small"
+                    exclusive
+                    value={confirmRounds}
+                    onChange={(_, v) => v && setConfirmRounds(v)}
+                    disabled={!!q?.running}
+                  >
+                    <ToggleButton value={1} sx={{ py: 0.25, px: 1 }}>1×</ToggleButton>
+                    <ToggleButton value={2} sx={{ py: 0.25, px: 1 }}>2×</ToggleButton>
+                    <ToggleButton value={3} sx={{ py: 0.25, px: 1 }}>3×</ToggleButton>
+                  </ToggleButtonGroup>
+                </Stack>
+                <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                  <Typography variant="caption" color="text.secondary">
+                    TLS
+                  </Typography>
+                  <ToggleButtonGroup
+                    size="small"
+                    exclusive
+                    value={tlsMode}
+                    onChange={(_, v) => v && setTlsMode(v)}
+                    disabled={!!q?.running}
+                  >
+                    <ToggleButton value="auto" sx={{ py: 0.25, px: 1 }}>Auto</ToggleButton>
+                    <ToggleButton value="1.2" sx={{ py: 0.25, px: 1 }}>1.2</ToggleButton>
+                    <ToggleButton value="1.3" sx={{ py: 0.25, px: 1 }}>1.3</ToggleButton>
+                  </ToggleButtonGroup>
+                </Stack>
+                <FormControlLabel
+                  control={<Switch size="small" checked={stopOnFirst} onChange={(e) => setStopOnFirst(e.target.checked)} disabled={!!q?.running} />}
+                  label={<Typography variant="caption" color="text.secondary">Stop on first match</Typography>}
+                />
+                {!!winners.data?.length && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={`${winners.data.length} saved winner${winners.data.length === 1 ? '' : 's'}`}
+                    onDelete={q?.running ? undefined : forgetWinners}
+                  />
+                )}
               </Stack>
 
               {q?.running && (

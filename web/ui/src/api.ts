@@ -89,6 +89,8 @@ export interface ProbeResult {
   code: number
   ms: number
   error?: string
+  tlsVersion?: string
+  location?: string
 }
 
 export interface PresetResult extends Preset {
@@ -111,12 +113,100 @@ export interface QuickScanState {
   total: number
   currentName: string
   domains: string
+  confirm?: number
+  tlsMode?: string
+  stopOnFirst?: boolean
   baseline: ProbeResult[] | null
   baselineSanity?: ProbeResult[]
   baselineSanityAvgMs?: number
   results: PresetResult[] | null
   finished?: string
   error?: string
+}
+
+export interface SiteDetectResult {
+  domain: string
+  outcome: 'works' | 'fixed' | 'blocked' | 'broken' | 'fake_dns' | 'site_error' | 'error'
+  blockType: string
+  reason: string
+  direct: ProbeResult
+  through: ProbeResult
+  tls12Direct?: ProbeResult
+  tls12Through?: ProbeResult
+  localIps?: string[]
+  dohIps?: string[]
+  fakeDns?: boolean
+}
+
+export interface DetectorState {
+  running: boolean
+  step: number
+  total: number
+  current: string
+  domains: string
+  checkDns: boolean
+  tryTls12: boolean
+  results: SiteDetectResult[]
+  summary: Record<string, number>
+  finished?: string
+  error?: string
+}
+
+export interface WatchdogConfig {
+  enabled: boolean
+  autoHeal: boolean
+  domains: string
+  intervalMin: number
+  maxRetries: number
+  cooldownMin: number
+}
+
+export interface WatchdogEvent {
+  time: string
+  kind: string
+  message: string
+}
+
+export interface WatchdogState {
+  config: WatchdogConfig
+  status: string
+  failCount: number
+  healFails: number
+  lastCheck?: string
+  nextCheck?: string
+  cooldownUntil?: string
+  lastReason?: string
+  domains: ProbeResult[]
+  events: WatchdogEvent[]
+}
+
+export interface TrafficDevice {
+  ip: string
+  name: string
+  flows: number
+  bytes: number
+}
+
+export interface TrafficRow {
+  device: string
+  srcIp: string
+  proto: string
+  domain: string
+  dstIp: string
+  dport: number
+  flows: number
+  packets: number
+  bytes: number
+  state: string
+  profile: 'main' | 'stubborn' | 'excluded' | 'other'
+}
+
+export interface TrafficResp {
+  updated: string
+  webOnly: boolean
+  source: string
+  devices: TrafficDevice[]
+  rows: TrafficRow[]
 }
 
 export function fmtBytes(n: number): string {

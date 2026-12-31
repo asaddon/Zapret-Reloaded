@@ -27,6 +27,8 @@ var uiFS embed.FS
 type server struct {
 	sess *sessionStore
 	qs   *quickScanMgr
+	det  *detectorMgr
+	wd   *watchdogMgr
 }
 
 func serve() error {
@@ -36,7 +38,15 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("no login configured (%s): run 'zapret-reloaded-web passwd admin'", webConfPath())
 	}
-	s := &server{sess: newSessionStore(), qs: newQuickScanMgr()}
+	s := &server{
+		sess: newSessionStore(),
+		qs:   newQuickScanMgr(),
+		det:  newDetectorMgr(),
+		wd:   newWatchdogMgr(),
+	}
+	loopCtx, loopCancel := context.WithCancel(context.Background())
+	defer loopCancel()
+	s.wd.StartLoop(loopCtx, s.qs)
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("POST /api/login", s.login)
@@ -56,7 +66,26 @@ func serve() error {
 	mux.HandleFunc("GET /api/quickscan", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.qs.State()) }))
 	mux.HandleFunc("POST /api/quickscan", s.auth(s.postQuickScan))
 	mux.HandleFunc("DELETE /api/quickscan", s.auth(s.deleteQuickScan))
+	mux.HandleFunc("GET /api/quickscan/winners", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, loadWinners()) }))
+	mux.HandleFunc("DELETE /api/quickscan/winners", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		_ = clearWinners()
+		writeJSON(w, map[string]bool{"ok": true})
+	}))
 	mux.HandleFunc("POST /api/strategy/try", s.auth(s.tryStrategy))
+
+	mux.HandleFunc("GET /api/detector", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.det.State()) }))
+	mux.HandleFunc("POST /api/detector", s.auth(s.postDetector))
+	mux.HandleFunc("DELETE /api/detector", s.auth(s.deleteDetector))
+
+	mux.HandleFunc("GET /api/watchdog", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.wd.State()) }))
+	mux.HandleFunc("PUT /api/watchdog", s.auth(s.putWatchdog))
+	mux.HandleFunc("POST /api/watchdog/check", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		s.wd.Trigger()
+		writeJSON(w, map[string]bool{"ok": true})
+	}))
+
+	mux.HandleFunc("GET /api/traffic", s.auth(s.getTrafficAPI))
+	mux.HandleFunc("POST /api/traffic/list", s.auth(s.postTrafficList))
 
 	mux.HandleFunc("GET /api/scan", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, getScan()) }))
 	mux.HandleFunc("POST /api/scan", s.auth(s.postScan))
@@ -112,6 +141,7 @@ func serve() error {
 		ch := make(chan os.Signal, 1)
 		signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT)
 		<-ch
+		loopCancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
@@ -497,12 +527,23 @@ func (s *server) putStubborn(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) postQuickScan(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Domains string }
+	var req struct {
+		Domains     string `json:"domains"`
+		Confirm     int    `json:"confirm"`
+		StopOnFirst bool   `json:"stopOnFirst"`
+		TLSMode     string `json:"tlsMode"`
+		UseWinners  *bool  `json:"useWinners"`
+	}
 	if readBody(r, &req) != nil {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	st, err := s.qs.Start(req.Domains)
+	st, err := s.qs.Start(req.Domains, quickScanOpts{
+		Confirm:     req.Confirm,
+		StopOnFirst: req.StopOnFirst,
+		TLSMode:     req.TLSMode,
+		UseWinners:  req.UseWinners,
+	})
 	if err != nil {
 		code := http.StatusBadRequest
 		if strings.Contains(err.Error(), "already running") {
@@ -512,6 +553,70 @@ func (s *server) postQuickScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, st)
+}
+
+func (s *server) postDetector(w http.ResponseWriter, r *http.Request) {
+	var req detectorReq
+	_ = readBody(r, &req)
+	st, err := s.det.Start(s.qs, req)
+	if err != nil {
+		code := http.StatusBadRequest
+		if strings.Contains(err.Error(), "already running") {
+			code = http.StatusConflict
+		}
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, st)
+}
+
+func (s *server) deleteDetector(w http.ResponseWriter, r *http.Request) {
+	if err := s.det.Cancel(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *server) putWatchdog(w http.ResponseWriter, r *http.Request) {
+	var cfg watchdogConfig
+	if readBody(r, &cfg) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	st, err := s.wd.UpdateConfig(cfg)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, st)
+}
+
+func (s *server) getTrafficAPI(w http.ResponseWriter, r *http.Request) {
+	webOnly := r.URL.Query().Get("all") != "1"
+	resp, err := getTraffic(webOnly)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, resp)
+}
+
+func (s *server) postTrafficList(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Domain string `json:"domain"`
+		List   string `json:"list"`
+	}
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	added, err := addDomainToList(req.Domain, req.List)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "added": added, "list": req.List})
 }
 
 func (s *server) deleteQuickScan(w http.ResponseWriter, r *http.Request) {

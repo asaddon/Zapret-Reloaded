@@ -8,6 +8,9 @@ import TuneIcon from '@mui/icons-material/TuneOutlined'
 import SettingsIcon from '@mui/icons-material/SettingsOutlined'
 import BuildIcon from '@mui/icons-material/BuildOutlined'
 import InfoIcon from '@mui/icons-material/InfoOutlined'
+import TroubleshootIcon from '@mui/icons-material/TroubleshootOutlined'
+import HubIcon from '@mui/icons-material/HubOutlined'
+import HealthIcon from '@mui/icons-material/HealthAndSafetyOutlined'
 import LogoutIcon from '@mui/icons-material/Logout'
 import DarkIcon from '@mui/icons-material/DarkModeOutlined'
 import LightIcon from '@mui/icons-material/LightModeOutlined'
@@ -20,6 +23,9 @@ import { api, Status } from './api'
 import Login from './Login'
 import Dashboard from './pages/Dashboard'
 import Strategy from './pages/Strategy'
+import Detector from './pages/Detector'
+import Traffic from './pages/Traffic'
+import Watchdog from './pages/Watchdog'
 import Settings from './pages/Settings'
 import Tools from './pages/Tools'
 import System from './pages/System'
@@ -28,6 +34,9 @@ import { zrTokens } from './theme'
 const tabs = [
   { key: 'dashboard', label: 'Dashboard', icon: <DashboardIcon /> },
   { key: 'strategy', label: 'Strategy', icon: <TuneIcon /> },
+  { key: 'detector', label: 'Detector', icon: <TroubleshootIcon /> },
+  { key: 'traffic', label: 'Traffic', icon: <HubIcon /> },
+  { key: 'watchdog', label: 'Watchdog', icon: <HealthIcon /> },
   { key: 'settings', label: 'Settings', icon: <SettingsIcon /> },
   { key: 'tools', label: 'Tools', icon: <BuildIcon /> },
   { key: 'system', label: 'System', icon: <InfoIcon /> },
@@ -384,6 +393,9 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
         <Container maxWidth="lg" sx={{ py: 3, flex: 1 }}>
           {tab === 'dashboard' && <Dashboard />}
           {tab === 'strategy' && <Strategy />}
+          {tab === 'detector' && <Detector />}
+          {tab === 'traffic' && <Traffic />}
+          {tab === 'watchdog' && <Watchdog />}
           {tab === 'settings' && <Settings />}
           {tab === 'tools' && <Tools />}
           {tab === 'system' && <System />}
