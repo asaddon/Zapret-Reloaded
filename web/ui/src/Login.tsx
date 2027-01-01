@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Alert, Box, Button, Card, CardContent, Stack, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, Card, CardContent, Stack, TextField, Typography, useTheme } from '@mui/material'
 import ShieldIcon from '@mui/icons-material/ShieldOutlined'
 import { api } from './api'
-import { zrTokens } from './theme'
 
 export default function Login({ onLogin }: { onLogin: () => void }) {
+  const theme = useTheme()
   const [user, setUser] = useState('admin')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -32,10 +32,9 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
           width: '100%',
           maxWidth: 390,
           overflow: 'hidden',
-          boxShadow: '0 8px 40px rgba(158, 28, 96, 0.22)',
+          boxShadow: theme.palette.mode === 'dark' ? '0 12px 40px rgba(0, 0, 0, 0.45)' : '0 8px 30px rgba(15, 23, 42, 0.08)',
         }}
       >
-        <Box sx={{ height: 3, background: zrTokens.gradients.topBar }} />
         <CardContent sx={{ p: 4 }}>
           <Stack component="form" onSubmit={submit} spacing={2.5}>
             <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
@@ -44,12 +43,12 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                   width: 44,
                   height: 44,
                   borderRadius: 2.5,
-                  background: zrTokens.gradients.logo,
+                  background: `linear-gradient(135deg, ${theme.palette.primary.main} 0%, ${theme.palette.secondary.main} 100%)`,
                   display: 'grid',
                   placeItems: 'center',
-                  color: '#1a0e15',
+                  color: theme.palette.primary.contrastText,
                   flexShrink: 0,
-                  boxShadow: '0 0 20px rgba(201, 51, 127, 0.35)',
+                  boxShadow: theme.palette.mode === 'dark' ? `0 0 22px ${theme.palette.primary.main}44` : undefined,
                 }}
               >
                 <ShieldIcon fontSize="medium" />

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   AppBar, Box, Chip, CircularProgress, Container, Drawer, IconButton, List, ListItemButton,
-  ListItemIcon, ListItemText, Stack, Toolbar, Tooltip, Typography, useMediaQuery, useTheme,
+  ListItemIcon, ListItemText, Menu, MenuItem, Stack, Toolbar, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material'
 import DashboardIcon from '@mui/icons-material/SpaceDashboardOutlined'
 import TuneIcon from '@mui/icons-material/TuneOutlined'
@@ -16,6 +16,8 @@ import DarkIcon from '@mui/icons-material/DarkModeOutlined'
 import LightIcon from '@mui/icons-material/LightModeOutlined'
 import ShieldIcon from '@mui/icons-material/ShieldOutlined'
 import MenuIcon from '@mui/icons-material/MenuRounded'
+import PaletteIcon from '@mui/icons-material/PaletteOutlined'
+import CheckIcon from '@mui/icons-material/CheckRounded'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeftRounded'
 import ChevronRightIcon from '@mui/icons-material/ChevronRightRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -30,7 +32,7 @@ import Watchdog from './pages/Watchdog'
 import Settings from './pages/Settings'
 import Tools from './pages/Tools'
 import System from './pages/System'
-import { zrTokens } from './theme'
+import { getThemeTokens, THEME_PRESETS, ThemePresetId } from './theme'
 
 const tabs = [
   { key: 'dashboard', label: 'Dashboard', icon: <DashboardIcon /> },
@@ -52,13 +54,26 @@ function currentTab() {
   return tabs.some((t) => t.key === h) ? h : 'dashboard'
 }
 
-export default function App({ mode, toggleMode }: { mode: string; toggleMode: () => void }) {
+export default function App({
+  mode,
+  toggleMode,
+  preset,
+  setPreset,
+}: {
+  mode: string
+  toggleMode: () => void
+  preset: ThemePresetId
+  setPreset: (next: ThemePresetId) => void
+}) {
   const qc = useQueryClient()
   const theme = useTheme()
   const isDark = mode === 'dark'
+  const tokens = getThemeTokens(preset)
+  const surface = isDark ? tokens.dark : tokens.light
   const isMobile = useMediaQuery(theme.breakpoints.down('md'))
   const [tab, setTab] = useState(currentTab())
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [themeAnchor, setThemeAnchor] = useState<HTMLElement | null>(null)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('zr-sidebar') === 'collapsed')
 
   const me = useQuery({ queryKey: ['me'], queryFn: () => api<{ user: string }>('/me'), retry: false })
@@ -116,7 +131,7 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
   const running = !!st.data?.running
   const stubbornCount = st.data?.stubbornCount ?? 0
   const activeTab = tabs.find((t) => t.key === tab) || tabs[0]
-  const activeNavBg = isDark ? zrTokens.dark.activeNav : zrTokens.light.activeNav
+  const activeNavBg = surface.activeNav
 
   const sidebarContent = (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -139,12 +154,12 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
             width: 34,
             height: 34,
             borderRadius: 2,
-            background: zrTokens.gradients.logo,
+            background: tokens.gradients.logo,
             display: 'grid',
             placeItems: 'center',
             flexShrink: 0,
-            color: '#1a0e15',
-            boxShadow: isDark ? '0 0 18px rgba(201, 51, 127, 0.35)' : undefined,
+            color: surface.logoIconColor,
+            boxShadow: isDark ? tokens.dark.logoShadow : surface.logoShadow,
           }}
         >
           <ShieldIcon sx={{ fontSize: 20 }} />
@@ -190,7 +205,7 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
                     bottom: 8,
                     width: 3,
                     borderRadius: 2,
-                    bgcolor: 'secondary.main',
+                    bgcolor: 'primary.main',
                   },
                 },
               }}
@@ -199,7 +214,7 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
                 sx={{
                   minWidth: mini ? 0 : 36,
                   justifyContent: 'center',
-                  color: selected ? 'secondary.main' : 'text.secondary',
+                  color: selected ? 'primary.main' : 'text.secondary',
                   position: 'relative',
                 }}
               >
@@ -255,7 +270,7 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
               px: 1.25,
               py: 1,
               borderRadius: 1.5,
-              bgcolor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(158, 28, 96, 0.04)',
+              bgcolor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.03)',
               border: 1,
               borderColor: 'divider',
             }}
@@ -295,19 +310,6 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
-      {/* 3px signature top gradient strip */}
-      <Box
-        sx={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          height: 3,
-          background: zrTokens.gradients.topBar,
-          zIndex: (t) => t.zIndex.drawer + 2,
-        }}
-      />
-
       {/* Sidebar */}
       {isMobile ? (
         <Drawer
@@ -315,7 +317,7 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
           open={mobileOpen}
           onClose={() => setMobileOpen(false)}
           ModalProps={{ keepMounted: true }}
-          sx={{ '& .MuiDrawer-paper': { width: DRAWER_OPEN, pt: '3px' } }}
+          sx={{ '& .MuiDrawer-paper': { width: DRAWER_OPEN } }}
         >
           {sidebarContent}
         </Drawer>
@@ -329,7 +331,6 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
             '& .MuiDrawer-paper': {
               width: drawerWidth,
               overflowX: 'hidden',
-              pt: '3px',
               transition: 'width 180ms ease',
             },
           }}
@@ -339,14 +340,14 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
       )}
 
       {/* Main area */}
-      <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', pt: '3px' }}>
+      <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         <AppBar
           position="sticky"
           color="inherit"
           elevation={0}
           sx={{
-            top: 3,
-            bgcolor: isDark ? 'rgba(20, 11, 16, 0.85)' : 'rgba(250, 246, 248, 0.88)',
+            top: 0,
+            bgcolor: surface.appBar,
             backdropFilter: 'blur(10px)',
             borderBottom: 1,
             borderColor: 'divider',
@@ -384,6 +385,51 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
                 }
               />
             )}
+            <Tip title="Color theme">
+              <IconButton onClick={(e) => setThemeAnchor(e.currentTarget)} size="small">
+                <PaletteIcon />
+              </IconButton>
+            </Tip>
+            <Menu
+              anchorEl={themeAnchor}
+              open={!!themeAnchor}
+              onClose={() => setThemeAnchor(null)}
+              anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+              transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+            >
+              {THEME_PRESETS.map((p) => (
+                <MenuItem
+                  key={p.id}
+                  selected={p.id === preset}
+                  onClick={() => {
+                    setPreset(p.id)
+                    setThemeAnchor(null)
+                  }}
+                  sx={{ gap: 1.5, py: 1, minWidth: 230 }}
+                >
+                  <Box
+                    sx={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: '50%',
+                      background: `linear-gradient(135deg, ${p.swatch[0]} 0%, ${p.swatch[1]} 100%)`,
+                      flexShrink: 0,
+                      border: 1,
+                      borderColor: 'divider',
+                    }}
+                  />
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography variant="body2" sx={{ fontWeight: p.id === preset ? 600 : 500, lineHeight: 1.2 }}>
+                      {p.name}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2 }}>
+                      {p.subtitle}
+                    </Typography>
+                  </Box>
+                  {p.id === preset && <CheckIcon fontSize="small" color="primary" />}
+                </MenuItem>
+              ))}
+            </Menu>
             <Tooltip arrow enterTouchDelay={0} leaveTouchDelay={4000} title={isDark ? 'Light mode' : 'Dark mode'}>
               <IconButton onClick={toggleMode} size="small">
                 {isDark ? <LightIcon /> : <DarkIcon />}
