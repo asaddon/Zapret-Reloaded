@@ -85,6 +85,10 @@ func serve() error {
 		s.wd.Trigger()
 		writeJSON(w, map[string]bool{"ok": true})
 	}))
+	mux.HandleFunc("DELETE /api/watchdog/history", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		s.wd.ClearHistory()
+		writeJSON(w, map[string]bool{"ok": true})
+	}))
 
 	mux.HandleFunc("GET /api/traffic", s.auth(s.getTrafficAPI))
 	mux.HandleFunc("POST /api/traffic/list", s.auth(s.postTrafficList))

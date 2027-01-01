@@ -4,6 +4,7 @@ import {
   Stack, Switch, TextField, Typography,
 } from '@mui/material'
 import RefreshIcon from '@mui/icons-material/RefreshRounded'
+import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded'
 import CheckIcon from '@mui/icons-material/CheckCircleRounded'
 import ErrorIcon from '@mui/icons-material/ErrorRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -56,26 +57,31 @@ function ProfileCard({
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
           {subtitle}
         </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          {profile.lastReason || 'No check run yet.'}
-          {profile.status !== 'disabled' && (
-            <> · Failures: <strong>{profile.failCount} / {maxRetries}</strong></>
-          )}
-        </Typography>
-        {!!domains.length && (
-          <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', gap: 0.75 }} useFlexGap>
-            {domains.map((r) => (
-              <Tip key={r.domain} title={r.ok ? `HTTP ${r.code} in ${r.ms} ms${r.tlsVersion ? ` · TLS ${r.tlsVersion}` : ''}` : r.error || 'failed'}>
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  icon={r.ok ? <CheckIcon /> : <ErrorIcon />}
-                  color={r.ok ? 'success' : 'error'}
-                  label={r.ok ? `${r.domain} · ${r.ms}ms` : `${r.domain} · ${r.error || 'failed'}`}
-                />
-              </Tip>
-            ))}
-          </Stack>
+        {profile.status === 'disabled' ? (
+          <Typography variant="body2" color="text.secondary">
+            Disabled.
+          </Typography>
+        ) : (
+          <>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              {profile.lastReason || 'No check run yet.'} · Failures: <strong>{profile.failCount} / {maxRetries}</strong>
+            </Typography>
+            {!!domains.length && (
+              <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', gap: 0.75 }} useFlexGap>
+                {domains.map((r) => (
+                  <Tip key={r.domain} title={r.ok ? `HTTP ${r.code} in ${r.ms} ms${r.tlsVersion ? ` · TLS ${r.tlsVersion}` : ''}` : r.error || 'failed'}>
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      icon={r.ok ? <CheckIcon /> : <ErrorIcon />}
+                      color={r.ok ? 'success' : 'error'}
+                      label={r.ok ? `${r.domain} · ${r.ms}ms` : `${r.domain} · ${r.error || 'failed'}`}
+                    />
+                  </Tip>
+                ))}
+              </Stack>
+            )}
+          </>
         )}
       </CardContent>
     </Card>
@@ -159,6 +165,16 @@ export default function Watchdog() {
     }
   }
 
+  const clearHistory = async () => {
+    try {
+      await api('/watchdog/history', 'DELETE')
+      qc.invalidateQueries({ queryKey: ['watchdog'] })
+      toast('Watchdog history cleared')
+    } catch (e: any) {
+      toast(e.message, 'error')
+    }
+  }
+
   if (wd.isLoading) return <LinearProgress />
   if (wd.error) return <Alert severity="error">{(wd.error as Error).message}</Alert>
   const s = wd.data!
@@ -201,14 +217,16 @@ export default function Watchdog() {
         }
       >
         <Stack spacing={2}>
-          <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap' }} useFlexGap>
-            <Typography variant="body2" color="text.secondary">
-              Last check: <strong>{s.lastCheck ? new Date(s.lastCheck).toLocaleString() : 'never'}</strong>
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Next check: <strong>{s.nextCheck ? new Date(s.nextCheck).toLocaleString() : '—'}</strong>
-            </Typography>
-          </Stack>
+          {(s.config.enabled || s.lastCheck) && (
+            <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap' }} useFlexGap>
+              <Typography variant="body2" color="text.secondary">
+                Last check: <strong>{s.lastCheck ? new Date(s.lastCheck).toLocaleString() : 'never'}</strong>
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Next check: <strong>{s.nextCheck ? new Date(s.nextCheck).toLocaleString() : '—'}</strong>
+              </Typography>
+            </Stack>
+          )}
 
           <Grid container spacing={2}>
             <Grid size={{ xs: 12, md: showStubbornCard ? 6 : 12 }}>
@@ -385,42 +403,56 @@ export default function Watchdog() {
         </Section>
       )}
 
-      <Section title="History" subtitle="Recent checks and auto-heal actions">
-        {!events.length ? (
-          <Typography variant="body2" color="text.secondary">
-            No events recorded yet.
-          </Typography>
-        ) : (
-          <List disablePadding>
-            {events.map((ev, i) => (
-              <ListItem key={`${ev.time}-${i}`} divider disableGutters sx={{ py: 1 }}>
-                <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', width: '100%', flexWrap: 'wrap' }} useFlexGap>
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    color={
-                      ev.kind === 'heal' || ev.kind === 'recovered'
-                        ? 'success'
-                        : ev.kind === 'degraded' || ev.kind === 'reverted'
-                          ? 'warning'
-                          : ev.kind === 'error'
-                            ? 'error'
-                            : 'default'
-                    }
-                    label={ev.kind}
-                  />
-                  <Typography variant="body2" sx={{ flex: 1 }}>
-                    {ev.message}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {new Date(ev.time).toLocaleString()}
-                  </Typography>
-                </Stack>
-              </ListItem>
-            ))}
-          </List>
-        )}
-      </Section>
+      {(s.config.enabled || events.length > 0) && (
+        <Section
+          title="History"
+          subtitle="Recent checks and auto-heal actions (kept in memory only)"
+          action={
+            <Tip title="Clears recent Watchdog events from memory.">
+              <Box component="span" sx={{ display: 'inline-flex' }}>
+                <Button size="small" color="inherit" startIcon={<DeleteIcon />} disabled={!events.length} onClick={clearHistory}>
+                  Clear
+                </Button>
+              </Box>
+            </Tip>
+          }
+        >
+          {!events.length ? (
+            <Typography variant="body2" color="text.secondary">
+              No events recorded yet.
+            </Typography>
+          ) : (
+            <List disablePadding>
+              {events.map((ev, i) => (
+                <ListItem key={`${ev.time}-${i}`} divider disableGutters sx={{ py: 1 }}>
+                  <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', width: '100%', flexWrap: 'wrap' }} useFlexGap>
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      color={
+                        ev.kind === 'heal' || ev.kind === 'recovered'
+                          ? 'success'
+                          : ev.kind === 'degraded' || ev.kind === 'reverted'
+                            ? 'warning'
+                            : ev.kind === 'error'
+                              ? 'error'
+                              : 'default'
+                      }
+                      label={ev.kind}
+                    />
+                    <Typography variant="body2" sx={{ flex: 1 }}>
+                      {ev.message}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {new Date(ev.time).toLocaleString()}
+                    </Typography>
+                  </Stack>
+                </ListItem>
+              ))}
+            </List>
+          )}
+        </Section>
+      )}
     </Stack>
   )
 }

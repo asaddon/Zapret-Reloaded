@@ -137,53 +137,41 @@ func (w *watchdogMgr) loadLocked() {
 	if err != nil {
 		return
 	}
-	var st watchdogState
-	if json.Unmarshal(b, &st) == nil {
-		st.Config = normalizeWatchdogConfig(st.Config)
-		if st.Domains == nil {
-			st.Domains = []probeResult{}
-		}
-		if st.Events == nil {
-			st.Events = []watchdogEvent{}
-		}
-		// Migrate legacy single-profile watchdog.json cleanly
-		if st.Main.Status == "" {
-			st.Main = watchdogProfileState{
-				Status:        st.Status,
-				FailCount:     st.FailCount,
-				HealFails:     st.HealFails,
-				CooldownUntil: st.CooldownUntil,
-				LastReason:    st.LastReason,
-				Domains:       st.Domains,
+	var disk struct {
+		Config  watchdogConfig  `json:"config"`
+		Events  []watchdogEvent `json:"events"`
+		Domains []probeResult   `json:"domains"`
+	}
+	if json.Unmarshal(b, &disk) == nil {
+		cfg := normalizeWatchdogConfig(disk.Config)
+		mainStatus := "disabled"
+		stubStatus := "disabled"
+		if cfg.Enabled {
+			mainStatus = "idle"
+			if cfg.StubbornEnabled {
+				stubStatus = "idle"
 			}
 		}
-		if st.Main.Domains == nil {
-			st.Main.Domains = []probeResult{}
+		w.state = watchdogState{
+			Config:   cfg,
+			Status:   mainStatus,
+			Domains:  []probeResult{},
+			Main:     emptyProfileState(mainStatus),
+			Stubborn: emptyProfileState(stubStatus),
+			Events:   []watchdogEvent{},
 		}
-		if st.Stubborn.Domains == nil {
-			st.Stubborn.Domains = []probeResult{}
-		}
-		if !st.Config.Enabled {
-			st.Main.Status = "disabled"
-			st.Stubborn.Status = "disabled"
-			st.NextCheck = ""
-		} else {
-			if st.Main.Status == "" || st.Main.Status == "healing" {
-				st.Main.Status = "idle"
-			}
-			if !st.Config.StubbornEnabled {
-				st.Stubborn.Status = "disabled"
-			} else if st.Stubborn.Status == "" || st.Stubborn.Status == "healing" || st.Stubborn.Status == "disabled" {
-				st.Stubborn.Status = "idle"
-			}
-		}
-		w.state = st
 		w.syncOverallLocked()
+		// Rewrite legacy files to drop stored history/results from JFFS flash
+		if len(disk.Events) > 0 || len(disk.Domains) > 0 {
+			w.saveConfigLocked()
+		}
 	}
 }
 
-func (w *watchdogMgr) saveLocked() {
-	b, err := json.MarshalIndent(w.state, "", "  ")
+func (w *watchdogMgr) saveConfigLocked() {
+	b, err := json.MarshalIndent(struct {
+		Config watchdogConfig `json:"config"`
+	}{Config: w.state.Config}, "", "  ")
 	if err != nil {
 		return
 	}
@@ -191,6 +179,12 @@ func (w *watchdogMgr) saveLocked() {
 	if os.WriteFile(tmp, b, 0644) == nil {
 		_ = os.Rename(tmp, watchdogPath())
 	}
+}
+
+func (w *watchdogMgr) ClearHistory() {
+	w.mu.Lock()
+	w.state.Events = []watchdogEvent{}
+	w.mu.Unlock()
 }
 
 func (w *watchdogMgr) addEventLocked(kind, msg string) {
@@ -300,9 +294,11 @@ func (w *watchdogMgr) UpdateConfig(cfg watchdogConfig) (watchdogState, error) {
 	wasStubEnabled := w.state.Config.StubbornEnabled
 	w.state.Config = cfg
 	if !cfg.Enabled {
-		w.state.Main.Status = "disabled"
-		w.state.Stubborn.Status = "disabled"
+		w.state.LastCheck = ""
 		w.state.NextCheck = ""
+		w.state.Main = emptyProfileState("disabled")
+		w.state.Stubborn = emptyProfileState("disabled")
+		w.state.Events = []watchdogEvent{}
 	} else {
 		if !wasEnabled || w.state.Main.Status == "disabled" || w.state.Main.Status == "gave_up" {
 			w.state.Main.Status = "idle"
@@ -310,10 +306,7 @@ func (w *watchdogMgr) UpdateConfig(cfg watchdogConfig) (watchdogState, error) {
 			w.state.Main.FailCount = 0
 		}
 		if !cfg.StubbornEnabled {
-			w.state.Stubborn.Status = "disabled"
-			w.state.Stubborn.FailCount = 0
-			w.state.Stubborn.HealFails = 0
-			w.state.Stubborn.CooldownUntil = ""
+			w.state.Stubborn = emptyProfileState("disabled")
 		} else if !wasEnabled || !wasStubEnabled || w.state.Stubborn.Status == "disabled" || w.state.Stubborn.Status == "gave_up" {
 			w.state.Stubborn.Status = "idle"
 			w.state.Stubborn.HealFails = 0
@@ -323,7 +316,7 @@ func (w *watchdogMgr) UpdateConfig(cfg watchdogConfig) (watchdogState, error) {
 		w.addEventLocked("check", fmt.Sprintf("Watchdog updated (every %dm, auto-heal=%v, stubborn=%v)", cfg.IntervalMin, cfg.AutoHeal, cfg.StubbornEnabled))
 	}
 	w.syncOverallLocked()
-	w.saveLocked()
+	w.saveConfigLocked()
 	out := cloneWatchdogState(w.state)
 	w.mu.Unlock()
 	if cfg.Enabled {
@@ -415,7 +408,6 @@ func (w *watchdogMgr) checkAndHealProfile(ctx context.Context, qs *quickScanMgr,
 			w.addEventLocked("recovered", fmt.Sprintf("[%s] %s", label, ps.LastReason))
 		}
 		w.syncOverallLocked()
-		w.saveLocked()
 		w.mu.Unlock()
 		return
 	}
@@ -445,7 +437,6 @@ func (w *watchdogMgr) checkAndHealProfile(ctx context.Context, qs *quickScanMgr,
 		}
 	}
 	w.syncOverallLocked()
-	w.saveLocked()
 	w.mu.Unlock()
 
 	if !shouldHeal {
@@ -467,7 +458,6 @@ func (w *watchdogMgr) checkAndHealProfile(ctx context.Context, qs *quickScanMgr,
 		ps.CooldownUntil = time.Now().Add(5 * time.Minute).Format(time.RFC3339)
 		w.addEventLocked("error", fmt.Sprintf("[%s] %s", label, ps.LastReason))
 		w.syncOverallLocked()
-		w.saveLocked()
 		w.mu.Unlock()
 		return
 	}
@@ -482,7 +472,6 @@ func (w *watchdogMgr) checkAndHealProfile(ctx context.Context, qs *quickScanMgr,
 		ps.LastReason = "No safe replacement preset passed all watched sites"
 		w.addEventLocked("error", fmt.Sprintf("[%s] %s", label, ps.LastReason))
 		w.syncOverallLocked()
-		w.saveLocked()
 		w.mu.Unlock()
 		return
 	}
@@ -535,7 +524,6 @@ func (w *watchdogMgr) checkAndHealProfile(ctx context.Context, qs *quickScanMgr,
 		w.addEventLocked("reverted", fmt.Sprintf("[%s] %s", label, ps.LastReason))
 	}
 	w.syncOverallLocked()
-	w.saveLocked()
 	w.mu.Unlock()
 }
 
@@ -588,7 +576,6 @@ func (w *watchdogMgr) runCheck(ctx context.Context, qs *quickScanMgr, manual boo
 		w.state.Main.LastReason = "Internet / CDNs unreachable, skipped check"
 		w.addEventLocked("error", w.state.Main.LastReason)
 		w.syncOverallLocked()
-		w.saveLocked()
 		w.mu.Unlock()
 		return
 	}
@@ -601,7 +588,6 @@ func (w *watchdogMgr) runCheck(ctx context.Context, qs *quickScanMgr, manual boo
 		w.state.NextCheck = ""
 	}
 	w.syncOverallLocked()
-	w.saveLocked()
 	w.mu.Unlock()
 
 	// 1. Main profile (Standard presets only, TLS 1.2 fallback allowed)
@@ -610,9 +596,8 @@ func (w *watchdogMgr) runCheck(ctx context.Context, qs *quickScanMgr, manual boo
 	// 2. Stubborn profile (optional, Stubborn-first presets, TLS 1.2 fallback allowed)
 	if !cfg.StubbornEnabled {
 		w.mu.Lock()
-		w.state.Stubborn.Status = "disabled"
+		w.state.Stubborn = emptyProfileState("disabled")
 		w.syncOverallLocked()
-		w.saveLocked()
 		w.mu.Unlock()
 		return
 	}
@@ -629,7 +614,6 @@ func (w *watchdogMgr) runCheck(ctx context.Context, qs *quickScanMgr, manual boo
 		w.state.Stubborn.Domains = []probeResult{}
 		w.state.Stubborn.LastReason = "No stubborn sites configured"
 		w.syncOverallLocked()
-		w.saveLocked()
 		w.mu.Unlock()
 		return
 	}
