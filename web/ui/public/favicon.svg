@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0f14"/>
+      <stop offset="100%" stop-color="#131c27"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="22%" r="58%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#glow)"/>
+
+  <!-- Shield outline -->
+  <path
+    d="M256 76L108 132V252C108 352 172 424 256 446C340 424 404 352 404 252V132L256 76Z"
+    fill="#0d151e"
+    stroke="url(#accent)"
+    stroke-width="26"
+    stroke-linejoin="round"
+  />
+
+  <!-- Inner subtle shield ring -->
+  <path
+    d="M256 106L134 152V250C134 334 186 394 256 414C326 394 378 334 378 250V152L256 106Z"
+    fill="none"
+    stroke="#10b981"
+    stroke-opacity="0.22"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+
+  <!-- Lightning bolt (fast bypass) -->
+  <path
+    d="M276 154L188 274H250L234 358L324 236H262L276 154Z"
+    fill="url(#accent)"
+    stroke="url(#accent)"
+    stroke-width="8"
+    stroke-linejoin="round"
+  />
+</svg>

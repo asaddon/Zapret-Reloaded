@@ -127,13 +127,24 @@ func serve() error {
 				return
 			}
 		}
-		if r.URL.Path == "/" {
+		switch {
+		case r.URL.Path == "/" || r.URL.Path == "/manifest.webmanifest":
 			w.Header().Set("Cache-Control", "no-cache")
-		} else {
+		case strings.HasPrefix(r.URL.Path, "/assets/"):
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			if serveGzipped(w, r, sub) {
-				return
-			}
+		default:
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, ".svg"):
+			w.Header().Set("Content-Type", "image/svg+xml")
+		case strings.HasSuffix(r.URL.Path, ".png"):
+			w.Header().Set("Content-Type", "image/png")
+		case strings.HasSuffix(r.URL.Path, ".webmanifest"):
+			w.Header().Set("Content-Type", "application/manifest+json")
+		}
+		if r.URL.Path != "/" && serveGzipped(w, r, sub) {
+			return
 		}
 		files.ServeHTTP(w, r)
 	})
