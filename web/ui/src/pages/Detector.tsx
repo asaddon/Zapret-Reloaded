@@ -640,6 +640,12 @@ export default function Detector() {
                             </Typography>
                           )}
 
+                          {diagRes.https.location && (
+                            <Typography variant="caption" color="text.secondary" sx={{ wordBreak: 'break-all' }}>
+                              Final URL: <strong>{diagRes.https.location}</strong>
+                            </Typography>
+                          )}
+
                           {diagRes.https.title && (
                             <Typography variant="body2" sx={{ wordBreak: 'break-word' }}>
                               Title: <em>{diagRes.https.title}</em>

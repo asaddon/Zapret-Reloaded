@@ -57,7 +57,7 @@ CF_CANDIDATES="104.18.2.1 104.21.0.1 172.67.70.1 104.17.2.1 104.19.2.1 104.20.2.
 fetch_via()
 {
 	local out rc
-	out=$(curl -sk -o $TMP/body -D $TMP/hdr -m 10 --connect-timeout 5 --resolve "$1:443:$2" \
+	out=$(curl -sk -L --max-redirs 6 -o $TMP/body -D $TMP/hdr -m 10 --connect-timeout 5 --resolve "$1:443:$2" \
 		-A "Mozilla/5.0" -w '%{http_code} %{time_connect} %{time_appconnect} %{size_download}' "https://$1/" 2>/dev/null)
 	rc=$?
 	srv=$(grep -i '^server:' $TMP/hdr 2>/dev/null | head -1 | cut -d: -f2 | tr -d ' \r')

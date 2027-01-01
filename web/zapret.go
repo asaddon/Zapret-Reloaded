@@ -576,7 +576,7 @@ func testSites(domains []string) []siteResult {
 		wg.Add(1)
 		go func(i int, d string) {
 			defer wg.Done()
-			out, _ := run(12*time.Second, "curl", "-s", "-o", "/dev/null", "-m", "8", "-w", "%{http_code}", "https://"+d)
+			out, _ := run(15*time.Second, "curl", "-s", "-L", "--max-redirs", "6", "-A", "Mozilla/5.0", "-o", "/dev/null", "-m", "10", "-w", "%{http_code}", "https://"+d)
 			code := strings.TrimSpace(out)
 			res[i] = siteResult{Domain: d, Code: code, OK: code != "" && code != "000"}
 		}(i, d)

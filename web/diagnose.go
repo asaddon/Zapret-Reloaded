@@ -224,7 +224,7 @@ func fetchHTTPSViaIP(ctx context.Context, domain, ip string, tls12Only bool) dia
 	out := diagHTTPSResult{IP: ip}
 	start := time.Now()
 
-	tCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	tCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 
 	d := net.Dialer{Timeout: 5 * time.Second}
@@ -271,26 +271,53 @@ func fetchHTTPSViaIP(ctx context.Context, domain, ip string, tls12Only bool) dia
 		out.Error = "request_error"
 		return out
 	}
-	req.Host = domain
 	req.Header.Set("User-Agent", "Mozilla/5.0")
 	req.Header.Set("Connection", "close")
 
 	used := false
 	tr := &http.Transport{
 		DisableKeepAlives: true,
-		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
-			if used {
-				return nil, fmt.Errorf("already dialed")
+		DialContext: func(dctx context.Context, _, addr string) (net.Conn, error) {
+			return d.DialContext(dctx, "tcp4", addr)
+		},
+		DialTLSContext: func(dctx context.Context, _, addr string) (net.Conn, error) {
+			if !used {
+				used = true
+				return tlsConn, nil
 			}
-			used = true
-			return tlsConn, nil
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				host = addr
+			}
+			raw, err := d.DialContext(dctx, "tcp4", addr)
+			if err != nil {
+				return nil, err
+			}
+			rcfg := &tls.Config{
+				ServerName:         host,
+				InsecureSkipVerify: true, // diagnostic only, mirrors curl -k
+				CurvePreferences:   []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384},
+			}
+			if tls12Only {
+				rcfg.MaxVersion = tls.VersionTLS12
+			}
+			tc := tls.Client(raw, rcfg)
+			if err := tc.HandshakeContext(dctx); err != nil {
+				_ = raw.Close()
+				return nil, err
+			}
+			return tc, nil
 		},
 	}
 	client := &http.Client{
 		Transport: tr,
-		Timeout:   10 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
+		Timeout:   12 * time.Second,
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if len(via) >= 6 {
+				return fmt.Errorf("too many redirects")
+			}
+			r.Header.Set("User-Agent", "Mozilla/5.0")
+			return nil
 		},
 	}
 	resp, err := client.Do(req)
@@ -301,7 +328,9 @@ func fetchHTTPSViaIP(ctx context.Context, domain, ip string, tls12Only bool) dia
 		switch {
 		case errors.As(err, &ne) && ne.Timeout():
 			out.Error = "response_timeout"
-		case strings.Contains(msg, "reset"):
+		case strings.Contains(msg, "too many redirects"):
+			out.Error = "too many redirects"
+		case strings.Contains(msg, "reset") || errors.Is(err, io.EOF) || strings.Contains(msg, "eof"):
 			out.Error = "connection reset"
 		default:
 			out.Error = "http_error"
@@ -316,7 +345,11 @@ func fetchHTTPSViaIP(ctx context.Context, domain, ip string, tls12Only bool) dia
 	out.HTTPCode = resp.StatusCode
 	out.Bytes = len(body)
 	out.Server = resp.Header.Get("Server")
-	out.Location = resp.Header.Get("Location")
+	if resp.Request != nil && resp.Request.URL != nil {
+		if finalURL := resp.Request.URL.String(); finalURL != "https://"+domain+"/" {
+			out.Location = finalURL
+		}
+	}
 	out.Title = extractTitle(body)
 	if resp.Header.Get("cf-mitigated") != "" || strings.Contains(strings.ToLower(out.Title), "just a moment") {
 		out.CFChallenge = true
@@ -734,6 +767,9 @@ func buildDiagSummary(r diagResult) string {
 		if h.OK {
 			fmt.Fprintf(&b, "HTTPS %s : HTTP %d | connect=%dms tls=%dms total=%dms | TLS %s | bytes=%d | server=%s | cf-challenge=%v\n",
 				h.IP, h.HTTPCode, h.ConnectMs, h.TLSMs, h.TotalMs, orDash(h.TLSVersion), h.Bytes, orDash(h.Server), h.CFChallenge)
+			if h.Location != "" {
+				fmt.Fprintf(&b, "Final URL  : %s\n", h.Location)
+			}
 			if h.Title != "" {
 				fmt.Fprintf(&b, "Title      : %s\n", h.Title)
 			}

@@ -335,6 +335,8 @@ func shortProbeErr(err error) string {
 		return "DNS failed"
 	case strings.Contains(s, "tls"), strings.Contains(s, "x509"):
 		return "TLS error"
+	case strings.Contains(s, "too many redirects"):
+		return "too many redirects"
 	default:
 		return "failed"
 	}
@@ -379,9 +381,13 @@ func probeDomains(ctx context.Context, domains []string, marked bool, tlsMode st
 
 	client := &http.Client{
 		Transport: tr,
-		Timeout:   5 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
+		Timeout:   8 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 6 {
+				return fmt.Errorf("too many redirects")
+			}
+			req.Header.Set("User-Agent", "Mozilla/5.0")
+			return nil
 		},
 	}
 
@@ -391,7 +397,7 @@ func probeDomains(ctx context.Context, domains []string, marked bool, tlsMode st
 		wg.Add(1)
 		go func(i int, d string) {
 			defer wg.Done()
-			pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
 			start := time.Now()
 			req, err := http.NewRequestWithContext(pctx, http.MethodGet, "https://"+d+"/", nil)
@@ -422,8 +428,10 @@ func probeDomains(ctx context.Context, domains []string, marked bool, tlsMode st
 				}
 			}
 			loc := ""
-			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-				loc = resp.Header.Get("Location")
+			if resp.Request != nil && resp.Request.URL != nil {
+				if finalURL := resp.Request.URL.String(); finalURL != "https://"+d+"/" {
+					loc = finalURL
+				}
 			}
 			ok := resp.StatusCode >= 100 && resp.StatusCode < 600
 			out[i] = probeResult{Domain: d, OK: ok, Code: resp.StatusCode, Ms: ms, TLSVersion: tlsVer, Location: loc}
