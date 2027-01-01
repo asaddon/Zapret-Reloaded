@@ -882,12 +882,32 @@ export default function Strategy() {
                   label={<Typography variant="caption" color="text.secondary">Stop on first match</Typography>}
                 />
                 {!!winners.data?.length && (
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label={`${winners.data.length} saved winner${winners.data.length === 1 ? '' : 's'}`}
-                    onDelete={q?.running ? undefined : forgetWinners}
-                  />
+                  <Tooltip
+                    arrow
+                    enterTouchDelay={0}
+                    title={
+                      <Box sx={{ py: 0.25 }}>
+                        <Typography variant="caption" sx={{ fontWeight: 600, display: 'block' }}>
+                          Tested first on your next Quick Scan
+                        </Typography>
+                        <Typography variant="caption" sx={{ display: 'block', opacity: 0.85, mb: 0.5 }}>
+                          Remembered from past scans so &ldquo;Stop on first match&rdquo; finishes faster. Click × to forget.
+                        </Typography>
+                        {winners.data.map((w, i) => (
+                          <Typography key={w.id || `${w.strategy}-${i}`} variant="caption" sx={{ display: 'block' }}>
+                            • {w.name || describeStrategy(w.strategy)}
+                          </Typography>
+                        ))}
+                      </Box>
+                    }
+                  >
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      label={`${winners.data.length} saved winner${winners.data.length === 1 ? '' : 's'}`}
+                      onDelete={q?.running ? undefined : forgetWinners}
+                    />
+                  </Tooltip>
                 )}
               </Stack>
 
