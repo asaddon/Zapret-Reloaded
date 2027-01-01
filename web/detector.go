@@ -52,40 +52,12 @@ type detectorState struct {
 type detectorMgr struct {
 	mu     sync.Mutex
 	state  detectorState
-	loaded bool
 	cancel context.CancelFunc
 }
 
-func newDetectorMgr() *detectorMgr { return &detectorMgr{} }
-
-func detectorPath() string { return p("detector.json") }
-
-func (d *detectorMgr) loadLocked() {
-	if d.loaded {
-		return
-	}
-	d.loaded = true
-	b, err := os.ReadFile(detectorPath())
-	if err != nil {
-		return
-	}
-	var st detectorState
-	if json.Unmarshal(b, &st) == nil {
-		st.Running = false
-		st.Current = ""
-		d.state = st
-	}
-}
-
-func (d *detectorMgr) save(st detectorState) {
-	b, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return
-	}
-	tmp := detectorPath() + ".tmp"
-	if os.WriteFile(tmp, b, 0644) == nil {
-		_ = os.Rename(tmp, detectorPath())
-	}
+func newDetectorMgr() *detectorMgr {
+	_ = os.Remove(p("detector.json"))
+	return &detectorMgr{}
 }
 
 func cloneDetectorState(st detectorState) detectorState {
@@ -103,7 +75,11 @@ func cloneDetectorState(st detectorState) detectorState {
 func (d *detectorMgr) State() detectorState {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.loadLocked()
+	if !d.state.Running && d.state.Finished != "" {
+		if t, err := time.Parse(time.RFC3339, d.state.Finished); err == nil && time.Since(t) > transientResultTTL {
+			d.state = detectorState{}
+		}
+	}
 	if d.state.Domains == "" {
 		d.state.Domains = defaultDetectorDomains
 	}
@@ -155,7 +131,6 @@ func (d *detectorMgr) Start(qs *quickScanMgr, req detectorReq) (detectorState, e
 
 	ctx, cancel := context.WithCancel(context.Background())
 	d.mu.Lock()
-	d.loadLocked()
 	d.cancel = cancel
 	d.state = detectorState{
 		Running:  true,
@@ -215,7 +190,6 @@ func (d *detectorMgr) run(ctx context.Context, qs *quickScanMgr, wanIf string, t
 		d.state.Summary = sum
 		snap := cloneDetectorState(d.state)
 		d.mu.Unlock()
-		d.save(snap)
 		if ctx.Err() == nil && len(snap.Results) > 0 {
 			appendServiceLog("detector", "checked %d site(s): works=%d fixed=%d blocked=%d broken=%d fake_dns=%d",
 				len(snap.Results), sum["works"], sum["fixed"], sum["blocked"], sum["broken"], sum["fake_dns"])

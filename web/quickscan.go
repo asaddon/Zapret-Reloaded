@@ -613,10 +613,11 @@ func mergeWithWinners(base []strategyPreset) []strategyPreset {
 
 // ---------------- manager ----------------
 
+const transientResultTTL = 15 * time.Minute
+
 type quickScanMgr struct {
 	mu          sync.Mutex
 	state       quickScanState
-	loaded      bool
 	bench       quickScanState
 	benchLoaded bool
 	cancel      context.CancelFunc
@@ -627,7 +628,6 @@ type quickScanMgr struct {
 func (q *quickScanMgr) AcquireTestSlot() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.loadLocked()
 	q.loadBenchLocked()
 	if q.state.Running || q.bench.Running || q.trying || q.extBusy {
 		return false
@@ -642,9 +642,11 @@ func (q *quickScanMgr) ReleaseTestSlot() {
 	q.mu.Unlock()
 }
 
-func newQuickScanMgr() *quickScanMgr { return &quickScanMgr{} }
+func newQuickScanMgr() *quickScanMgr {
+	_ = os.Remove(p("quickscan.json"))
+	return &quickScanMgr{}
+}
 
-func quickScanPath() string { return p("quickscan.json") }
 func deepBenchPath() string { return p("deepbench.json") }
 
 func loadStateFile(path string, dst *quickScanState) {
@@ -671,14 +673,6 @@ func saveStateFile(path string, st quickScanState) {
 	}
 }
 
-func (q *quickScanMgr) loadLocked() {
-	if q.loaded {
-		return
-	}
-	q.loaded = true
-	loadStateFile(quickScanPath(), &q.state)
-}
-
 func (q *quickScanMgr) loadBenchLocked() {
 	if q.benchLoaded {
 		return
@@ -703,7 +697,11 @@ func cloneState(st quickScanState) quickScanState {
 func (q *quickScanMgr) State() quickScanState {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.loadLocked()
+	if !q.state.Running && q.state.Finished != "" {
+		if t, err := time.Parse(time.RFC3339, q.state.Finished); err == nil && time.Since(t) > transientResultTTL {
+			q.state = quickScanState{}
+		}
+	}
 	if q.state.Domains == "" {
 		q.state.Domains = scanDomains()
 	}
@@ -847,7 +845,6 @@ func (q *quickScanMgr) Start(domainsRaw string, opts quickScanOpts) (quickScanSt
 		presets = mergeWithWinners(strategyPresets)
 	}
 	q.mu.Lock()
-	q.loadLocked()
 	q.loadBenchLocked()
 	if q.state.Running || q.bench.Running || q.trying || q.extBusy {
 		q.mu.Unlock()
@@ -873,7 +870,7 @@ func (q *quickScanMgr) Start(domainsRaw string, opts quickScanOpts) (quickScanSt
 	snap := cloneState(q.state)
 	q.mu.Unlock()
 
-	go q.runBatch(ctx, zapretDir, wanIf, testQnum, domains, presets, &q.state, quickScanPath(), opts, true)
+	go q.runBatch(ctx, zapretDir, wanIf, testQnum, domains, presets, &q.state, "", opts, true)
 	return snap, nil
 }
 
@@ -900,7 +897,6 @@ func (q *quickScanMgr) StartBench(domainsRaw string) (quickScanState, error) {
 	}
 
 	q.mu.Lock()
-	q.loadLocked()
 	q.loadBenchLocked()
 	if q.state.Running || q.bench.Running || q.trying || q.extBusy {
 		q.mu.Unlock()
@@ -1001,7 +997,9 @@ func (q *quickScanMgr) runBatch(ctx context.Context, zapretDir, wanIf string, te
 		q.cancel = nil
 		snap := cloneState(*st)
 		q.mu.Unlock()
-		saveStateFile(savePath, snap)
+		if savePath != "" {
+			saveStateFile(savePath, snap)
+		}
 		if len(snap.Results) > 0 {
 			best := snap.Results[0]
 			tag := "quickscan"
@@ -1190,7 +1188,6 @@ func (q *quickScanMgr) Try(ctx context.Context, strategy string, domainsRaw stri
 	}
 
 	q.mu.Lock()
-	q.loadLocked()
 	q.loadBenchLocked()
 	if q.state.Running || q.bench.Running || q.trying || q.extBusy {
 		q.mu.Unlock()
