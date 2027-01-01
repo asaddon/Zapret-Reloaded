@@ -128,6 +128,7 @@ interface StrategyRowProps {
   isBest: boolean
   isCurrent: boolean
   isCurrentStubborn: boolean
+  showStubbornAction?: boolean
   isStubborn?: boolean
   showStubbornBadge?: boolean
   detailsOpen: boolean
@@ -152,6 +153,7 @@ function StrategyRow({
   isBest,
   isCurrent,
   isCurrentStubborn,
+  showStubbornAction = true,
   isStubborn,
   showStubbornBadge,
   detailsOpen,
@@ -175,7 +177,7 @@ function StrategyRow({
             <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
             {isBest && <Chip size="small" color="success" label="Best" />}
             {isCurrent && <Chip size="small" color="primary" label="Active" />}
-            {isCurrentStubborn && <Chip size="small" color="info" label="Active (Stubborn)" />}
+            {isCurrentStubborn && showStubbornAction && <Chip size="small" color="info" label="Active (Stubborn)" />}
             {showStubbornBadge && isStubborn && <Chip size="small" variant="outlined" label="Stubborn" />}
             {liveRes && !liveRes.error && (
               <Chip
@@ -210,19 +212,21 @@ function StrategyRow({
           >
             {isTrying ? 'Testing…' : 'Test'}
           </Button>
-          <Tooltip title="Use for Stubborn sites (keeps Main strategy unchanged)">
-            <span>
-              <Button
-                size="small"
-                color="info"
-                variant="outlined"
-                disabled={disableApplyStubborn}
-                onClick={onApplyStubborn}
-              >
-                {isApplyingStubborn ? 'Applying…' : isCurrentStubborn ? 'Stubborn ✓' : 'Stubborn'}
-              </Button>
-            </span>
-          </Tooltip>
+          {showStubbornAction && (
+            <Tooltip title="Use for Stubborn sites (keeps Main strategy unchanged)">
+              <span>
+                <Button
+                  size="small"
+                  color="info"
+                  variant="outlined"
+                  disabled={disableApplyStubborn}
+                  onClick={onApplyStubborn}
+                >
+                  {isApplyingStubborn ? 'Applying…' : isCurrentStubborn ? 'Stubborn ✓' : 'Stubborn'}
+                </Button>
+              </span>
+            </Tooltip>
+          )}
           <Button
             size="small"
             variant={isBest && !isCurrent ? 'contained' : 'outlined'}
@@ -563,7 +567,11 @@ export default function Strategy() {
     setApplyingStubborn(strategy)
     try {
       await api('/stubborn', 'PUT', { strategy, restart: true })
-      toast('Stubborn strategy applied')
+      if ((st.data?.stubbornCount ?? 0) > 0) {
+        toast('Stubborn strategy applied')
+      } else {
+        toast('Stubborn strategy saved — add domains in Settings → Stubborn sites to activate', 'info')
+      }
     } catch (e: any) {
       toast(e.message, 'error')
     } finally {
@@ -926,6 +934,7 @@ export default function Strategy() {
                       isBest={isBest}
                       isCurrent={isCurrent}
                       isCurrentStubborn={isCurrentStubborn}
+                      showStubbornAction={stubbornCount > 0 || filter === 'stubborn'}
                       isStubborn={!!p.advanced}
                       showStubbornBadge={filter === 'all'}
                       detailsOpen={!!openDetails[p.id]}
@@ -1054,6 +1063,7 @@ export default function Strategy() {
                             isBest={isBest}
                             isCurrent={isCurrent}
                             isCurrentStubborn={isCurrentStubborn}
+                            showStubbornAction={stubbornCount > 0}
                             detailsOpen={!!openDetails[key]}
                             isTrying={tryingKey === key}
                             isApplying={applying === c.strategy}

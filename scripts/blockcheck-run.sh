@@ -11,7 +11,7 @@ LOG=/tmp/zapret-reloaded-blockcheck.log
 SUMMARY=$D/blockcheck-summary.txt
 STATUS=$D/blockcheck-status.txt
 
-DOMAINS=${DOMAINS:-"pornhub.com xvideos.com xnxx.com"}
+DOMAINS=${DOMAINS:-"pornhub.com xvideos.com xnxx.com paradisehill.cc"}
 CAP_SECONDS=${CAP_SECONDS:-12600}
 SCANLEVEL=${SCANLEVEL:-veryquick}
 

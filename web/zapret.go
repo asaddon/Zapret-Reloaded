@@ -32,7 +32,7 @@ func daemonPidFile() string {
 	return "/tmp/zapret-reloaded.pid"
 }
 
-const defaultDomains = "pornhub.com xvideos.com xnxx.com"
+const defaultDomains = "pornhub.com xvideos.com xnxx.com paradisehill.cc"
 
 // configMu serializes config edits and service actions
 var configMu sync.Mutex

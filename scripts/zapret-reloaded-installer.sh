@@ -314,7 +314,7 @@ BC_PID=/tmp/zapret-reloaded-blockcheck.pid
 BC_SUMMARY=$ADDON_DIR/blockcheck-summary.txt
 BC_STATUS=$ADDON_DIR/blockcheck-status.txt
 SCAN_DOMAINS_FILE=$ADDON_DIR/scan-domains
-DEFAULT_DOMAINS="pornhub.com xvideos.com xnxx.com"
+DEFAULT_DOMAINS="pornhub.com xvideos.com xnxx.com paradisehill.cc"
 TAB=$(printf '\t')
 
 scan_running() { [ -f "$BC_PID" ] && kill -0 "$(cat "$BC_PID")" 2>/dev/null; }
