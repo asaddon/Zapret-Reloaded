@@ -496,30 +496,20 @@ func (s *server) getStubborn(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) putStubborn(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Content  string `json:"content"`
-		Strategy string `json:"strategy"`
-		Restart  bool   `json:"restart"`
+		Content  *string `json:"content"`
+		Strategy string  `json:"strategy"`
+		Restart  bool    `json:"restart"`
 	}
 	if readBody(r, &req) != nil {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	pth, err := stubbornHostlistPath()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+	strat := strings.TrimSpace(req.Strategy)
+	if req.Content == nil && strat == "" {
+		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	var clean []string
-	count := 0
-	for _, l := range strings.Split(strings.ReplaceAll(req.Content, "\r", ""), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			clean = append(clean, l)
-			if !strings.HasPrefix(l, "#") {
-				count++
-			}
-		}
-	}
-	if strat := strings.TrimSpace(req.Strategy); strat != "" {
+	if strat != "" {
 		vals := map[string]string{"STUBBORN_STRATEGY": strat}
 		if err := validateSettings(vals); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -537,18 +527,44 @@ func (s *server) putStubborn(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	data := strings.Join(clean, "\n")
-	if data != "" {
-		data += "\n"
+	count := 0
+	if req.Content != nil {
+		pth, err := stubbornHostlistPath()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		var clean []string
+		for _, l := range strings.Split(strings.ReplaceAll(*req.Content, "\r", ""), "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				clean = append(clean, l)
+				if !strings.HasPrefix(l, "#") {
+					count++
+				}
+			}
+		}
+		data := strings.Join(clean, "\n")
+		if data != "" {
+			data += "\n"
+		}
+		if b, err := os.ReadFile(pth); err == nil {
+			_ = os.WriteFile(pth+".prev", b, 0644)
+		}
+		if err := os.WriteFile(pth, []byte(data), 0644); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		appendServiceLog("stubborn", "stubborn sites saved (%d entries)", count)
+	} else {
+		stratName := "custom strategy"
+		for _, pr := range strategyPresets {
+			if pr.Strategy == strat {
+				stratName = pr.Name
+				break
+			}
+		}
+		appendServiceLog("stubborn", "stubborn strategy updated (%s)", stratName)
 	}
-	if b, err := os.ReadFile(pth); err == nil {
-		_ = os.WriteFile(pth+".prev", b, 0644)
-	}
-	if err := os.WriteFile(pth, []byte(data), 0644); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	appendServiceLog("stubborn", "stubborn sites saved (%d entries)", count)
 	out := ""
 	if req.Restart {
 		out, _ = serviceAction("restart")

@@ -127,16 +127,20 @@ interface StrategyRowProps {
   baseCdnAvg: number
   isBest: boolean
   isCurrent: boolean
+  isCurrentStubborn: boolean
   isStubborn?: boolean
   showStubbornBadge?: boolean
   detailsOpen: boolean
   isTrying: boolean
   isApplying: boolean
+  isApplyingStubborn: boolean
   disableTest: boolean
   disableApply: boolean
+  disableApplyStubborn: boolean
   onToggleDetails: () => void
   onTest: () => void
   onApply: () => void
+  onApplyStubborn: () => void
 }
 
 function StrategyRow({
@@ -147,16 +151,20 @@ function StrategyRow({
   baseCdnAvg,
   isBest,
   isCurrent,
+  isCurrentStubborn,
   isStubborn,
   showStubbornBadge,
   detailsOpen,
   isTrying,
   isApplying,
+  isApplyingStubborn,
   disableTest,
   disableApply,
+  disableApplyStubborn,
   onToggleDetails,
   onTest,
   onApply,
+  onApplyStubborn,
 }: StrategyRowProps) {
   const failedSanity = (liveRes?.sanity || []).filter((s) => !s.ok).map((s) => s.domain)
   return (
@@ -167,6 +175,7 @@ function StrategyRow({
             <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
             {isBest && <Chip size="small" color="success" label="Best" />}
             {isCurrent && <Chip size="small" color="primary" label="Active" />}
+            {isCurrentStubborn && <Chip size="small" color="info" label="Active (Stubborn)" />}
             {showStubbornBadge && isStubborn && <Chip size="small" variant="outlined" label="Stubborn" />}
             {liveRes && !liveRes.error && (
               <Chip
@@ -183,7 +192,7 @@ function StrategyRow({
           </Typography>
         </Box>
 
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0, flexWrap: 'wrap' }} useFlexGap>
           <Button
             size="small"
             color="inherit"
@@ -201,6 +210,19 @@ function StrategyRow({
           >
             {isTrying ? 'Testing…' : 'Test'}
           </Button>
+          <Tooltip title="Use for Stubborn sites (keeps Main strategy unchanged)">
+            <span>
+              <Button
+                size="small"
+                color="info"
+                variant="outlined"
+                disabled={disableApplyStubborn}
+                onClick={onApplyStubborn}
+              >
+                {isApplyingStubborn ? 'Applying…' : isCurrentStubborn ? 'Stubborn ✓' : 'Stubborn'}
+              </Button>
+            </span>
+          </Tooltip>
           <Button
             size="small"
             variant={isBest && !isCurrent ? 'contained' : 'outlined'}
@@ -304,6 +326,7 @@ export default function Strategy() {
   const [tryingKey, setTryingKey] = useState<string | null>(null)
   const [tryCache, setTryCache] = useState<Record<string, PresetResult>>({})
   const [applying, setApplying] = useState<string | null>(null)
+  const [applyingStubborn, setApplyingStubborn] = useState<string | null>(null)
   const [applyResults, setApplyResults] = useState<{ res: SiteResult[] } | null>(null)
   const [addingStubborn, setAddingStubborn] = useState(false)
 
@@ -533,6 +556,20 @@ export default function Strategy() {
     } finally {
       setApplying(null)
       qc.invalidateQueries({ queryKey: ['status'] })
+    }
+  }
+
+  const applyStubborn = async (strategy: string) => {
+    setApplyingStubborn(strategy)
+    try {
+      await api('/stubborn', 'PUT', { strategy, restart: true })
+      toast('Stubborn strategy applied')
+    } catch (e: any) {
+      toast(e.message, 'error')
+    } finally {
+      setApplyingStubborn(null)
+      qc.invalidateQueries({ queryKey: ['status'] })
+      qc.invalidateQueries({ queryKey: ['stubborn'] })
     }
   }
 
@@ -876,6 +913,7 @@ export default function Strategy() {
                 {visiblePresets.map((p) => {
                   const liveRes = tryCache[p.id] || p.scan
                   const isCurrent = p.strategy === current
+                  const isCurrentStubborn = !!stubbornStrat && p.strategy.trim() === stubbornStrat.trim()
                   const isBest = p.id === bestPresetId && !!p.scan && p.scan.passed > 0 && !p.scan.breaksNormal
                   return (
                     <StrategyRow
@@ -887,21 +925,25 @@ export default function Strategy() {
                       baseCdnAvg={baseCdnAvg}
                       isBest={isBest}
                       isCurrent={isCurrent}
+                      isCurrentStubborn={isCurrentStubborn}
                       isStubborn={!!p.advanced}
                       showStubbornBadge={filter === 'all'}
                       detailsOpen={!!openDetails[p.id]}
                       isTrying={tryingKey === p.id}
                       isApplying={applying === p.strategy}
+                      isApplyingStubborn={applyingStubborn === p.strategy}
                       disableTest={scanBusy || !!ds?.running || !domains.trim()}
-                      disableApply={isCurrent || !!applying || !!ds?.running}
+                      disableApply={isCurrent || !!applying || !!applyingStubborn || !!ds?.running}
+                      disableApplyStubborn={isCurrentStubborn || !!applying || !!applyingStubborn || !!ds?.running}
                       onToggleDetails={() => toggleDetails(p.id)}
                       onTest={() => tryOne(p.id, p.strategy)}
                       onApply={() => apply(p.strategy)}
+                      onApplyStubborn={() => applyStubborn(p.strategy)}
                     />
                   )
                 })}
               </List>
-              {(applying || tryingKey) && <LinearProgress />}
+              {(applying || applyingStubborn || tryingKey) && <LinearProgress />}
             </Stack>
           )}
 
@@ -998,6 +1040,7 @@ export default function Strategy() {
                     <List disablePadding>
                       {deepRows.map(({ c, origIdx, key, liveRes }) => {
                         const isCurrent = c.strategy === current
+                        const isCurrentStubborn = !!stubbornStrat && c.strategy.trim() === stubbornStrat.trim()
                         const isBest = key === bestDeepKey
                         const covText = c.coverage.length ? ` · ${c.coverage.join(', ')}` : ''
                         return (
@@ -1010,14 +1053,18 @@ export default function Strategy() {
                             baseCdnAvg={deepBaseCdnAvg}
                             isBest={isBest}
                             isCurrent={isCurrent}
+                            isCurrentStubborn={isCurrentStubborn}
                             detailsOpen={!!openDetails[key]}
                             isTrying={tryingKey === key}
                             isApplying={applying === c.strategy}
+                            isApplyingStubborn={applyingStubborn === c.strategy}
                             disableTest={scanBusy || !domains.trim()}
-                            disableApply={isCurrent || !!applying}
+                            disableApply={isCurrent || !!applying || !!applyingStubborn}
+                            disableApplyStubborn={isCurrentStubborn || !!applying || !!applyingStubborn}
                             onToggleDetails={() => toggleDetails(key)}
                             onTest={() => tryOne(key, c.strategy)}
                             onApply={() => apply(c.strategy)}
+                            onApplyStubborn={() => applyStubborn(c.strategy)}
                           />
                         )
                       })}
@@ -1025,7 +1072,7 @@ export default function Strategy() {
                   )}
                 </Stack>
               )}
-              {(applying || tryingKey) && <LinearProgress />}
+              {(applying || applyingStubborn || tryingKey) && <LinearProgress />}
             </Stack>
           )}
 
@@ -1054,8 +1101,16 @@ export default function Strategy() {
                   {tryingKey === '__custom__' ? 'Testing…' : 'Test (no disruption)'}
                 </Button>
                 <Button
+                  variant="outlined"
+                  color="info"
+                  disabled={!custom.trim() || !!applying || !!applyingStubborn || !!ds?.running}
+                  onClick={() => applyStubborn(custom.trim())}
+                >
+                  {applyingStubborn === custom.trim() ? 'Applying…' : 'Apply as Stubborn'}
+                </Button>
+                <Button
                   variant="contained"
-                  disabled={!custom.trim() || !!applying || !!ds?.running}
+                  disabled={!custom.trim() || !!applying || !!applyingStubborn || !!ds?.running}
                   onClick={() => apply(custom.trim())}
                 >
                   Apply
@@ -1107,7 +1162,7 @@ export default function Strategy() {
                   )}
                 </Box>
               )}
-              {(applying || tryingKey === '__custom__') && <LinearProgress />}
+              {(applying || applyingStubborn || tryingKey === '__custom__') && <LinearProgress />}
             </Stack>
           )}
         </Box>
