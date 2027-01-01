@@ -164,7 +164,7 @@ func (d *detectorMgr) CheckOne(ctx context.Context, qs *quickScanMgr, rawDomain 
 	}
 	defer cleanupTestFirewall()
 
-	cCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	cCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
 	defer cancel()
 	return detectOne(cCtx, domain, true, true), nil
 }
@@ -198,8 +198,8 @@ func (d *detectorMgr) run(ctx context.Context, qs *quickScanMgr, wanIf string, t
 		return
 	}
 
-	// Process in batches of 3 for router friendliness
-	const batch = 3
+	// Process in batches of 2 for router friendliness
+	const batch = 2
 	for start := 0; start < len(domains); start += batch {
 		if ctx.Err() != nil {
 			return
@@ -334,29 +334,31 @@ func detectOne(ctx context.Context, domain string, checkDNS, tryTLS12 bool) site
 	out := siteDetectResult{Domain: domain}
 
 	var localIPs, dohIPs []string
-	var direct, through probeResult
-	var wg sync.WaitGroup
+	var dnsWg sync.WaitGroup
 	if checkDNS {
-		wg.Add(2)
+		dnsWg.Add(2)
 		go func() {
-			defer wg.Done()
+			defer dnsWg.Done()
 			localIPs = lookupLocalIPv4(ctx, domain)
 		}()
 		go func() {
-			defer wg.Done()
+			defer dnsWg.Done()
 			dohIPs = queryDoH(ctx, domain)
 		}()
 	}
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		direct = probeDomains(ctx, []string{domain}, true, "auto")[0]
-	}()
-	go func() {
-		defer wg.Done()
-		through = probeDomains(ctx, []string{domain}, false, "auto")[0]
-	}()
-	wg.Wait()
+
+	// Run through-Zapret and direct probes sequentially so an un-desynced direct
+	// request never collides with the live desync probe, and retry transient resets once.
+	through := probeDomains(ctx, []string{domain}, false, "auto")[0]
+	if !through.OK && (through.Error == "connection reset" || through.Error == "connection closed") && ctx.Err() == nil {
+		select {
+		case <-time.After(200 * time.Millisecond):
+			through = probeDomains(ctx, []string{domain}, false, "auto")[0]
+		case <-ctx.Done():
+		}
+	}
+	direct := probeDomains(ctx, []string{domain}, true, "auto")[0]
+	dnsWg.Wait()
 
 	out.LocalIPs = localIPs
 	out.DohIPs = dohIPs
@@ -379,25 +381,28 @@ func detectOne(ctx context.Context, domain string, checkDNS, tryTLS12 bool) site
 	out.FakeDNS = fakeDNS
 
 	if tryTLS12 && (!direct.OK || !through.OK) {
-		var t12d, t12t probeResult
-		var twg sync.WaitGroup
-		if !direct.OK && (direct.Error == "TLS error" || direct.Error == "connection reset") {
-			twg.Add(1)
-			go func() {
-				defer twg.Done()
-				t12d = probeDomains(ctx, []string{domain}, true, "1.2")[0]
-				out.TLS12Direct = &t12d
-			}()
+		if !through.OK && (through.Error == "TLS error" || through.Error == "connection reset" || through.Error == "connection closed") {
+			t12t := probeDomains(ctx, []string{domain}, false, "1.2")[0]
+			out.TLS12Through = &t12t
 		}
-		if !through.OK && (through.Error == "TLS error" || through.Error == "connection reset") {
-			twg.Add(1)
-			go func() {
-				defer twg.Done()
-				t12t = probeDomains(ctx, []string{domain}, false, "1.2")[0]
-				out.TLS12Through = &t12t
-			}()
+		if !direct.OK && (direct.Error == "TLS error" || direct.Error == "connection reset" || direct.Error == "connection closed") {
+			t12d := probeDomains(ctx, []string{domain}, true, "1.2")[0]
+			out.TLS12Direct = &t12d
 		}
-		twg.Wait()
+	}
+
+	// Promote successful TLS 1.2 retries into the effective verdict (matching Deep Diagnostic).
+	throughUsedTLS12 := false
+	directUsedTLS12 := false
+	if !through.OK && out.TLS12Through != nil && out.TLS12Through.OK {
+		through = *out.TLS12Through
+		out.Through = through
+		throughUsedTLS12 = true
+	}
+	if !direct.OK && out.TLS12Direct != nil && out.TLS12Direct.OK {
+		direct = *out.TLS12Direct
+		out.Direct = direct
+		directUsedTLS12 = true
 	}
 
 	btDirect := classifyBlock(direct, fakeDNS)
@@ -414,19 +419,23 @@ func detectOne(ctx context.Context, domain string, checkDNS, tryTLS12 bool) site
 		} else {
 			out.Outcome = "works"
 			out.Reason = fmt.Sprintf("Reachable both directly (%d ms) and through Zapret-Reloaded (%d ms).", direct.Ms, through.Ms)
+			if directUsedTLS12 || throughUsedTLS12 {
+				out.Reason = fmt.Sprintf("Reachable both directly (%d ms) and through Zapret-Reloaded (%d ms) (via TLS 1.2).", direct.Ms, through.Ms)
+			}
 		}
 	case !direct.OK && through.OK:
 		out.Outcome = "fixed"
-		out.Reason = fmt.Sprintf("Blocked directly (%s), fixed by Zapret-Reloaded (HTTP %d in %d ms).", direct.Error, through.Code, through.Ms)
+		if throughUsedTLS12 {
+			out.Reason = fmt.Sprintf("Blocked directly (%s), fixed by Zapret-Reloaded over TLS 1.2 (HTTP %d in %d ms).", direct.Error, through.Code, through.Ms)
+		} else {
+			out.Reason = fmt.Sprintf("Blocked directly (%s), fixed by Zapret-Reloaded (HTTP %d in %d ms).", direct.Error, through.Code, through.Ms)
+		}
 	case direct.OK && !through.OK:
 		out.Outcome = "broken"
 		out.Reason = fmt.Sprintf("Loads directly (%d ms), but failed through Zapret-Reloaded (%s). Check CDN/TTL settings.", direct.Ms, through.Error)
 	case !direct.OK && !through.OK:
 		out.Outcome = "blocked"
 		out.Reason = fmt.Sprintf("Blocked both directly (%s) and through Zapret-Reloaded (%s).", direct.Error, through.Error)
-		if out.TLS12Through != nil && out.TLS12Through.OK {
-			out.Reason += " TLS 1.2 worked — try TLS 1.2 or a stubborn strategy."
-		}
 	default:
 		out.Outcome = "error"
 		out.Reason = "Could not complete probe."
