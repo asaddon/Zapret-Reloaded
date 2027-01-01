@@ -597,14 +597,19 @@ export default function Strategy() {
     qc.invalidateQueries({ queryKey: ['status'] })
   }
 
+  const stubbornEntries = useMemo(
+    () =>
+      (stubborn.data?.content || '')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith('#')),
+    [stubborn.data?.content],
+  )
+
   const fillStubborn = () => {
-    const list = (stubborn.data?.content || '')
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('#'))
-    if (!list.length) return toast('Stubborn sites list is empty', 'info')
-    if (list.length > 10) toast('Filled first 10 stubborn sites', 'info')
-    setDomains(list.slice(0, 10).join(' '))
+    if (!stubbornEntries.length) return
+    if (stubbornEntries.length > 10) toast('Filled first 10 stubborn sites', 'info')
+    setDomains(stubbornEntries.slice(0, 10).join(' '))
   }
 
   const addBlockedToStubborn = async () => {
@@ -804,14 +809,16 @@ export default function Strategy() {
               onClick={() => setDomains(SAMPLE_SITES)}
               disabled={inputDisabled}
             />
-            <Chip
-              size="small"
-              variant="outlined"
-              clickable
-              label={stubbornCount > 0 ? `Fill stubborn (${stubbornCount})` : 'Fill stubborn'}
-              onClick={fillStubborn}
-              disabled={inputDisabled}
-            />
+            {stubbornEntries.length > 0 && (
+              <Chip
+                size="small"
+                variant="outlined"
+                clickable
+                label={`Fill stubborn (${stubbornEntries.length})`}
+                onClick={fillStubborn}
+                disabled={inputDisabled}
+              />
+            )}
           </Stack>
         </Box>
 

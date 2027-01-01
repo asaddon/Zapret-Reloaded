@@ -149,13 +149,14 @@ export default function Detector() {
     setTimeout(() => qc.invalidateQueries({ queryKey: ['detector'] }), 600)
   }
 
+  const stubbornEntries = (stub.data?.content || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'))
+
   const fillStubborn = () => {
-    const list = (stub.data?.content || '')
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('#'))
-    if (!list.length) return toast('Stubborn sites list is empty', 'info')
-    setDomains(list.join(' '))
+    if (!stubbornEntries.length) return
+    setDomains(stubbornEntries.join(' '))
   }
 
   const runDiagnose = async (target?: string) => {
@@ -266,9 +267,11 @@ export default function Detector() {
                   <Button size="small" variant="text" onClick={() => setDomains(SAMPLE)} disabled={!!d?.running}>
                     Fill sample
                   </Button>
-                  <Button size="small" variant="text" onClick={fillStubborn} disabled={!!d?.running}>
-                    From Stubborn
-                  </Button>
+                  {stubbornEntries.length > 0 && (
+                    <Button size="small" variant="text" onClick={fillStubborn} disabled={!!d?.running}>
+                      From Stubborn
+                    </Button>
+                  )}
                   <FormControlLabel
                     control={<Switch size="small" checked={checkDns} onChange={(e) => setCheckDns(e.target.checked)} disabled={!!d?.running} />}
                     label={<Typography variant="body2">Check DNS</Typography>}
