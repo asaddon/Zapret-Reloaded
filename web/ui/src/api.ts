@@ -212,6 +212,8 @@ export interface WatchdogConfig {
   enabled: boolean
   autoHeal: boolean
   domains: string
+  stubbornEnabled: boolean
+  stubbornDomains: string
   intervalMin: number
   maxRetries: number
   cooldownMin: number
@@ -221,6 +223,15 @@ export interface WatchdogEvent {
   time: string
   kind: string
   message: string
+}
+
+export interface WatchdogProfileState {
+  status: string
+  failCount: number
+  healFails: number
+  cooldownUntil?: string
+  lastReason?: string
+  domains: ProbeResult[]
 }
 
 export interface WatchdogState {
@@ -233,6 +244,8 @@ export interface WatchdogState {
   cooldownUntil?: string
   lastReason?: string
   domains: ProbeResult[]
+  main?: WatchdogProfileState
+  stubborn?: WatchdogProfileState
   events: WatchdogEvent[]
 }
 

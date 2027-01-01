@@ -605,6 +605,55 @@ func applyStrategy(strategy string) ([]siteResult, error) {
 	return testSites(strings.Fields(scanDomains())), nil
 }
 
+func applyStubbornStrategy(strategy string) error {
+	if err := validateSettings(map[string]string{"STUBBORN_STRATEGY": strategy}); err != nil {
+		return err
+	}
+	configMu.Lock()
+	if err := backupConfig(); err != nil {
+		configMu.Unlock()
+		return err
+	}
+	if err := setConfig(map[string]string{"STUBBORN_STRATEGY": strategy}); err != nil {
+		_ = restoreConfig()
+		configMu.Unlock()
+		return err
+	}
+	_, _ = run(60*time.Second, "sh", ctlPath(), "restart")
+	configMu.Unlock()
+	time.Sleep(2 * time.Second)
+	return nil
+}
+
+func readStubbornDomains(limit int) []string {
+	pth, err := stubbornHostlistPath()
+	if err != nil {
+		return nil
+	}
+	b, err := os.ReadFile(pth)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r", ""), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		dom, err := normalizeDomainInput(line)
+		if err != nil || seen[dom] {
+			continue
+		}
+		seen[dom] = true
+		out = append(out, dom)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
 func restoreConfig() error {
 	b, err := os.ReadFile(configPath() + ".prev")
 	if err != nil {

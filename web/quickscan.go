@@ -1092,8 +1092,9 @@ func (q *quickScanMgr) runBatch(ctx context.Context, zapretDir, wanIf string, te
 	}
 }
 
-// FindReplacementStrategy is used by Watchdog to find a safe confirmed strategy in isolation.
-func (q *quickScanMgr) FindReplacementStrategy(ctx context.Context, domains []string) (*presetResult, error) {
+// FindReplacementStrategy is used by Watchdog to find a safe confirmed replacement strategy in isolation.
+// For "main", only fast Standard presets are tried; for "stubborn", Stubborn presets are tried first with Standard as fallback.
+func (q *quickScanMgr) FindReplacementStrategy(ctx context.Context, domains []string, profile string, currentStrategy string) (*presetResult, error) {
 	if !q.AcquireTestSlot() {
 		return nil, fmt.Errorf("busy")
 	}
@@ -1116,9 +1117,29 @@ func (q *quickScanMgr) FindReplacementStrategy(ctx context.Context, domains []st
 	if err := setupTestFirewall(wanIf, testQnum, true); err != nil {
 		return nil, err
 	}
+	var candidates []strategyPreset
+	cur := strings.TrimSpace(currentStrategy)
+	if profile == "stubborn" {
+		for _, pr := range strategyPresets {
+			if pr.Advanced && strings.TrimSpace(pr.Strategy) != cur {
+				candidates = append(candidates, pr)
+			}
+		}
+		for _, pr := range strategyPresets {
+			if !pr.Advanced && strings.TrimSpace(pr.Strategy) != cur {
+				candidates = append(candidates, pr)
+			}
+		}
+	} else {
+		for _, pr := range strategyPresets {
+			if !pr.Advanced && strings.TrimSpace(pr.Strategy) != cur {
+				candidates = append(candidates, pr)
+			}
+		}
+	}
 	opts := normalizeOpts(quickScanOpts{Confirm: 2, StopOnFirst: true})
 	var best *presetResult
-	for _, pr := range strategyPresets {
+	for _, pr := range candidates {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
