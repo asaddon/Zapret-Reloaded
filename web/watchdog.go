@@ -151,9 +151,11 @@ func (w *watchdogMgr) State() watchdogState {
 
 func (w *watchdogMgr) UpdateConfig(cfg watchdogConfig) (watchdogState, error) {
 	cfg = normalizeWatchdogConfig(cfg)
-	if _, err := parseDomainsInput(cfg.Domains); err != nil {
+	doms, err := parseDomainsInput(cfg.Domains)
+	if err != nil {
 		return watchdogState{}, err
 	}
+	cfg.Domains = strings.Join(doms, " ")
 	w.mu.Lock()
 	w.loadLocked()
 	wasEnabled := w.state.Config.Enabled

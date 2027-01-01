@@ -104,14 +104,9 @@ func (d *detectorMgr) Start(qs *quickScanMgr, req detectorReq) (detectorState, e
 	if raw == "" {
 		raw = defaultDetectorDomains
 	}
-	f := strings.Fields(raw)
-	if len(f) == 0 || len(f) > 20 {
-		return detectorState{}, fmt.Errorf("enter 1 to 20 domains")
-	}
-	for _, dom := range f {
-		if !reHost.MatchString(dom) {
-			return detectorState{}, fmt.Errorf("invalid domain: %s", dom)
-		}
+	f, err := parseDomainList(raw, 20)
+	if err != nil {
+		return detectorState{}, err
 	}
 	checkDNS := true
 	if req.CheckDNS != nil {

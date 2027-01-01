@@ -430,21 +430,16 @@ func startScan(domains string) error {
 	if _, ok := runningPid(bcPidFile()); ok {
 		return fmt.Errorf("a scan is already running")
 	}
-	f := strings.Fields(domains)
-	if len(f) == 0 || len(f) > 10 {
-		return fmt.Errorf("enter 1 to 10 domains")
-	}
-	for _, d := range f {
-		if !reHost.MatchString(d) {
-			return fmt.Errorf("invalid domain: %s", d)
-		}
+	f, err := parseDomainList(domains, 10)
+	if err != nil {
+		return err
 	}
 	domains = strings.Join(f, " ")
 	if err := os.WriteFile(scanDomainsFile(), []byte(domains+"\n"), 0644); err != nil {
 		return err
 	}
 	os.Remove(bcSummary())
-	_, err := detached("/dev/null", []string{"DOMAINS=" + domains}, "sh", p("blockcheck-run.sh"))
+	_, err = detached("/dev/null", []string{"DOMAINS=" + domains}, "sh", p("blockcheck-run.sh"))
 	if err != nil {
 		return err
 	}

@@ -728,16 +728,7 @@ func (q *quickScanMgr) ClearBench() error {
 }
 
 func parseDomainsInput(raw string) ([]string, error) {
-	f := strings.Fields(raw)
-	if len(f) == 0 || len(f) > 10 {
-		return nil, fmt.Errorf("enter 1 to 10 domains")
-	}
-	for _, d := range f {
-		if !reHost.MatchString(d) {
-			return nil, fmt.Errorf("invalid domain: %s", d)
-		}
-	}
-	return f, nil
+	return parseDomainList(raw, 10)
 }
 
 func resolveRuntimeParams() (zapretDir, wanIf string, testQnum int, err error) {

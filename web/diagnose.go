@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 var (
@@ -61,21 +62,61 @@ func isCloudflareIP(ipStr string) bool {
 
 func normalizeDomainInput(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
-	s = strings.TrimPrefix(s, "https://")
-	s = strings.TrimPrefix(s, "http://")
-	s = strings.TrimPrefix(s, "HTTPS://")
-	s = strings.TrimPrefix(s, "HTTP://")
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	} else {
+		s = strings.TrimPrefix(s, "//")
+	}
 	if i := strings.IndexAny(s, "/?#"); i >= 0 {
 		s = s[:i]
+	}
+	if i := strings.LastIndexByte(s, '@'); i >= 0 {
+		s = s[i+1:]
 	}
 	if i := strings.LastIndexByte(s, ':'); i >= 0 {
 		s = s[:i]
 	}
-	s = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), ".")
+	s = strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), ".,;")
 	if !reHost.MatchString(s) {
-		return "", fmt.Errorf("enter a valid domain, e.g. example.com")
+		return "", fmt.Errorf("invalid domain: %s", strings.TrimSpace(raw))
 	}
 	return s, nil
+}
+
+func parseDomainList(raw string, max int) ([]string, error) {
+	tokens := strings.FieldsFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || r == ',' || r == ';'
+	})
+	seen := make(map[string]bool, len(tokens))
+	out := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		dom, err := normalizeDomainInput(tok)
+		if err != nil {
+			return nil, err
+		}
+		if seen[dom] {
+			continue
+		}
+		seen[dom] = true
+		out = append(out, dom)
+	}
+	if len(out) == 0 || len(out) > max {
+		return nil, fmt.Errorf("enter 1 to %d domains", max)
+	}
+	return out, nil
+}
+
+func normalizeHostlistLine(line string) string {
+	l := strings.TrimSpace(line)
+	if l == "" || strings.HasPrefix(l, "#") {
+		return l
+	}
+	if strings.Contains(l, "://") || strings.ContainsAny(l, "/?#") {
+		if dom, err := normalizeDomainInput(l); err == nil {
+			return dom
+		}
+	}
+	return l
 }
 
 type diagIPResult struct {

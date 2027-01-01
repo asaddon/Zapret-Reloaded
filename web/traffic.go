@@ -660,12 +660,12 @@ func getTraffic(webOnly bool) (trafficResp, error) {
 }
 
 func addDomainToList(domain, listName string) (bool, error) {
-	domain = strings.TrimSpace(strings.ToLower(domain))
-	if !reHost.MatchString(domain) {
-		return false, fmt.Errorf("invalid domain: %s", domain)
+	dom, err := normalizeDomainInput(domain)
+	if err != nil {
+		return false, err
 	}
+	domain = dom
 	var pth string
-	var err error
 	switch listName {
 	case "stubborn":
 		pth, err = stubbornHostlistPath()

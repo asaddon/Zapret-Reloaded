@@ -437,7 +437,7 @@ func (s *server) putHostlist(w http.ResponseWriter, r *http.Request) {
 	}
 	var clean []string
 	for _, l := range strings.Split(strings.ReplaceAll(req.Content, "\r", ""), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
+		if l = normalizeHostlistLine(l); l != "" {
 			clean = append(clean, l)
 		}
 	}
@@ -537,7 +537,7 @@ func (s *server) putStubborn(w http.ResponseWriter, r *http.Request) {
 		}
 		var clean []string
 		for _, l := range strings.Split(strings.ReplaceAll(*req.Content, "\r", ""), "\n") {
-			if l = strings.TrimSpace(l); l != "" {
+			if l = normalizeHostlistLine(l); l != "" {
 				clean = append(clean, l)
 				if !strings.HasPrefix(l, "#") {
 					count++
@@ -629,7 +629,7 @@ func (s *server) putAutoHostlist(w http.ResponseWriter, r *http.Request) {
 	var clean []string
 	count := 0
 	for _, l := range strings.Split(strings.ReplaceAll(req.Content, "\r", ""), "\n") {
-		l = strings.TrimSpace(l)
+		l = normalizeHostlistLine(l)
 		if l == "" {
 			continue
 		}
@@ -923,30 +923,36 @@ func (s *server) revertStrategy(w http.ResponseWriter, r *http.Request) {
 func (s *server) testStrategy(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Domains string }
 	_ = readBody(r, &req)
-	d := strings.Fields(req.Domains)
-	if len(d) == 0 {
-		d = strings.Fields(scanDomains())
-	}
-	for _, x := range d {
-		if !reHost.MatchString(x) {
-			writeErr(w, http.StatusBadRequest, "invalid domain: "+x)
+	var d []string
+	if strings.TrimSpace(req.Domains) != "" {
+		var err error
+		d, err = parseDomainList(req.Domains, 10)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-	}
-	if len(d) > 10 {
-		d = d[:10]
+	} else {
+		d = strings.Fields(scanDomains())
+		if len(d) > 10 {
+			d = d[:10]
+		}
 	}
 	writeJSON(w, map[string]any{"results": testSites(d)})
 }
 
 func (s *server) check(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Domain string }
-	if readBody(r, &req) != nil || !reHost.MatchString(strings.TrimSpace(req.Domain)) {
+	if readBody(r, &req) != nil {
 		writeErr(w, http.StatusBadRequest, "enter a valid domain, e.g. example.com")
 		return
 	}
-	out, err := run(120*time.Second, "sh", p("site-check.sh"), strings.TrimSpace(req.Domain))
-	writeJSON(w, map[string]any{"ok": err == nil, "output": out})
+	dom, err := normalizeDomainInput(req.Domain)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	out, runErr := run(120*time.Second, "sh", p("site-check.sh"), dom)
+	writeJSON(w, map[string]any{"ok": runErr == nil, "output": out})
 }
 
 func (s *server) postDiagnose(w http.ResponseWriter, r *http.Request) {

@@ -245,7 +245,7 @@ export default function Detector() {
           >
             <Stack spacing={2}>
               <TextField
-                label="Sites to check (space separated, max 20)"
+                label="Sites or URLs to check (space separated, max 20)"
                 value={domains}
                 onChange={(e) => setDomains(e.target.value)}
                 fullWidth

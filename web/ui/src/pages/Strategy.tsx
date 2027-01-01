@@ -19,6 +19,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, Candidate, describeStrategy, explainStrategy, Preset, PresetResult, ProbeResult, QuickScanState, ScanState, SiteResult, Status } from '../api'
 import { LogBox, Mono, toast } from '../components'
 
+const SAMPLE_SITES = 'pornhub.com xvideos.com xnxx.com paradisehill.cc'
+
 interface StubbornResp {
   path: string
   content: string
@@ -595,6 +597,16 @@ export default function Strategy() {
     qc.invalidateQueries({ queryKey: ['status'] })
   }
 
+  const fillStubborn = () => {
+    const list = (stubborn.data?.content || '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'))
+    if (!list.length) return toast('Stubborn sites list is empty', 'info')
+    if (list.length > 10) toast('Filled first 10 stubborn sites', 'info')
+    setDomains(list.slice(0, 10).join(' '))
+  }
+
   const addBlockedToStubborn = async () => {
     if (!missingStubborn.length) return
     setAddingStubborn(true)
@@ -693,6 +705,8 @@ export default function Strategy() {
       : 'Deep Scan'
   const hasDeepResults = !!(ds?.candidates?.length || db?.results?.length || db?.finished)
 
+  const inputDisabled = !!q?.running || !!ds?.running || !!db?.running
+
   return (
     <Stack spacing={2.5}>
       {/* Compact active strategy header */}
@@ -773,14 +787,32 @@ export default function Strategy() {
       <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
         <Box sx={{ px: 2.5, pt: 2.5, pb: 1.5 }}>
           <TextField
-            label="Sites to test (space separated)"
+            label="Sites or URLs to test (space separated)"
             value={domains}
             onChange={(e) => setDomains(e.target.value)}
             fullWidth
             size="small"
-            disabled={!!q?.running || !!ds?.running || !!db?.running}
-            placeholder="pornhub.com example.com"
+            disabled={inputDisabled}
+            placeholder="pornhub.com https://example.com/..."
           />
+          <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }} useFlexGap>
+            <Chip
+              size="small"
+              variant="outlined"
+              clickable
+              label="Fill sample"
+              onClick={() => setDomains(SAMPLE_SITES)}
+              disabled={inputDisabled}
+            />
+            <Chip
+              size="small"
+              variant="outlined"
+              clickable
+              label={stubbornCount > 0 ? `Fill stubborn (${stubbornCount})` : 'Fill stubborn'}
+              onClick={fillStubborn}
+              disabled={inputDisabled}
+            />
+          </Stack>
         </Box>
 
         <Tabs
