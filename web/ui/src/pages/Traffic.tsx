@@ -13,7 +13,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmtBytes, SiteDetectResult, TrafficResp } from '../api'
 import { toast } from '../components'
 
-type ProfileFilter = 'all' | 'main' | 'stubborn' | 'excluded' | 'other'
+type ProfileFilter = 'all' | 'main' | 'stubborn' | 'excluded' | 'direct'
 type SortBy = 'bytes' | 'flows' | 'domain'
 
 function profileColor(p: string): 'primary' | 'info' | 'warning' | 'default' {
@@ -115,12 +115,12 @@ export default function Traffic() {
   )
 
   const counts = useMemo(() => {
-    const c = { all: deviceRows.length, main: 0, stubborn: 0, excluded: 0, other: 0, stalled: 0, issues: 0 }
+    const c = { all: deviceRows.length, main: 0, stubborn: 0, excluded: 0, direct: 0, stalled: 0, issues: 0 }
     for (const r of deviceRows) {
       if (r.profile === 'main') c.main++
       else if (r.profile === 'stubborn') c.stubborn++
       else if (r.profile === 'excluded') c.excluded++
-      else c.other++
+      else c.direct++
       if (r.stalled) c.stalled++
       if (r.domain && isIssueOutcome(checks[r.domain]?.outcome)) c.issues++
     }
@@ -263,7 +263,7 @@ export default function Traffic() {
               { key: 'main', label: `Main (${counts.main})`, color: 'primary' as const },
               { key: 'stubborn', label: `Stubborn (${counts.stubborn})`, color: 'info' as const },
               { key: 'excluded', label: `Excluded (${counts.excluded})`, color: 'warning' as const },
-              { key: 'other', label: `Other (${counts.other})`, color: 'default' as const },
+              { key: 'direct', label: `Direct (${counts.direct})`, color: 'default' as const },
             ] as const
           ).map((pf) => (
             <Chip
@@ -277,7 +277,7 @@ export default function Traffic() {
             />
           ))}
 
-          <Box sx={{ width: 1, height: 18, bgcolor: 'divider', mx: 0.5, display: { xs: 'none', sm: 'block' } }} />
+          <Box sx={{ width: '1px', height: 18, bgcolor: 'divider', mx: 0.5, display: { xs: 'none', sm: 'block' } }} />
 
           <Chip
             size="small"
@@ -390,7 +390,12 @@ export default function Traffic() {
                       <Chip size="small" variant="outlined" label={r.proto} />
                     </TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                      <Chip size="small" color={profileColor(r.profile)} variant={r.profile === 'other' ? 'outlined' : 'filled'} label={r.profile} />
+                      <Chip
+                        size="small"
+                        color={profileColor(r.profile)}
+                        variant={r.profile === 'direct' ? 'outlined' : 'filled'}
+                        label={r.profile.charAt(0).toUpperCase() + r.profile.slice(1)}
+                      />
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                       <Tooltip title={`${r.packets} packets (${r.origPackets ?? 0} out / ${r.replyPackets ?? 0} in)`}>

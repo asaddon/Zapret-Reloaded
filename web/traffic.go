@@ -38,7 +38,7 @@ type trafficRow struct {
 	Bytes        int64  `json:"bytes"`
 	State        string `json:"state"`
 	Stalled      bool   `json:"stalled,omitempty"`
-	Profile      string `json:"profile"` // main | stubborn | excluded | other
+	Profile      string `json:"profile"` // main | stubborn | excluded | direct
 }
 
 type trafficResp struct {
@@ -433,7 +433,7 @@ func getTraffic(webOnly bool) (trafficResp, error) {
 		if devName == "" {
 			devName = srcIP
 		}
-		profile := "other"
+		profile := "direct"
 		if proto == "TCP" && portSet[dport] {
 			switch {
 			case hostMatches(dom, exclList):
@@ -444,7 +444,7 @@ func getTraffic(webOnly bool) (trafficResp, error) {
 				if hostMatches(dom, autoList) {
 					profile = "main"
 				} else {
-					profile = "other"
+					profile = "direct"
 				}
 			default:
 				profile = "main"
@@ -506,7 +506,7 @@ func getTraffic(webOnly bool) (trafficResp, error) {
 			rdnsBudget--
 			if n := lookupRDNSQuick(rows[i].DstIP); n != "" {
 				rows[i].Domain = n
-				if rows[i].Profile == "main" || (autoMode && rows[i].Profile == "other" && rows[i].Proto == "TCP" && portSet[rows[i].Dport]) {
+				if rows[i].Profile == "main" || (autoMode && rows[i].Profile == "direct" && rows[i].Proto == "TCP" && portSet[rows[i].Dport]) {
 					if hostMatches(n, exclList) {
 						rows[i].Profile = "excluded"
 					} else if hostMatches(n, stubList) {

@@ -257,7 +257,7 @@ export interface TrafficRow {
   bytes: number
   state: string
   stalled?: boolean
-  profile: 'main' | 'stubborn' | 'excluded' | 'other'
+  profile: 'main' | 'stubborn' | 'excluded' | 'direct'
 }
 
 export interface TrafficResp {
