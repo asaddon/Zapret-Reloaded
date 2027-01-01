@@ -171,37 +171,19 @@ func parseDNSAnswerIPv4(msg []byte) []string {
 	return out
 }
 
-func loadDNSDomainMap() (map[string]string, string) {
-	dnsCacheMu.Lock()
-	if time.Since(dnsCacheTime) < 10*time.Second && len(dnsCacheMap) > 0 {
-		cp := make(map[string]string, len(dnsCacheMap))
-		for k, v := range dnsCacheMap {
-			cp[k] = v
-		}
-		dnsCacheMu.Unlock()
-		return cp, "adguard"
-	}
-	dnsCacheMu.Unlock()
-
-	pth := findAGHQueryLog()
-	if pth == "" {
-		return map[string]string{}, "conntrack"
-	}
+func scanAGHQueryLogTail(pth string, maxRead int64, dst map[string]string) int64 {
 	f, err := os.Open(pth)
 	if err != nil {
-		return map[string]string{}, "conntrack"
+		return -1
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return map[string]string{}, "conntrack"
+		return -1
 	}
-	// Read only the last 512 KB to keep router RAM usage tiny
-	const maxRead = 512 * 1024
 	if fi.Size() > maxRead {
 		_, _ = f.Seek(fi.Size()-maxRead, io.SeekStart)
 	}
-	m := map[string]string{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 256*1024)
 	first := fi.Size() > maxRead
@@ -230,14 +212,63 @@ func loadDNSDomainMap() (map[string]string, string) {
 			continue
 		}
 		for _, ip := range parseDNSAnswerIPv4(raw) {
-			m[ip] = strings.TrimSuffix(entry.QH, ".")
+			dst[ip] = strings.TrimSuffix(entry.QH, ".")
 		}
 	}
+	return fi.Size()
+}
+
+func loadDNSDomainMap() (map[string]string, string) {
 	dnsCacheMu.Lock()
-	dnsCacheMap = m
-	dnsCacheTime = time.Now()
+	cold := len(dnsCacheMap) == 0
+	if !cold && time.Since(dnsCacheTime) < 10*time.Second {
+		cp := make(map[string]string, len(dnsCacheMap))
+		for k, v := range dnsCacheMap {
+			cp[k] = v
+		}
+		dnsCacheMu.Unlock()
+		return cp, "adguard"
+	}
 	dnsCacheMu.Unlock()
-	return m, "adguard"
+
+	pth := findAGHQueryLog()
+	if pth == "" {
+		return map[string]string{}, "conntrack"
+	}
+	const (
+		coldMaxRead = 2 * 1024 * 1024
+		warmMaxRead = 512 * 1024
+		maxCacheLen = 4000
+	)
+	m := map[string]string{}
+	maxRead := int64(warmMaxRead)
+	if cold {
+		maxRead = coldMaxRead
+		if strings.HasSuffix(pth, "querylog.json") {
+			if fi, err := os.Stat(pth); err == nil && fi.Size() < warmMaxRead {
+				scanAGHQueryLogTail(pth+".1", warmMaxRead, m)
+			}
+		}
+	}
+	if scanAGHQueryLogTail(pth, maxRead, m) < 0 {
+		return map[string]string{}, "conntrack"
+	}
+
+	dnsCacheMu.Lock()
+	if len(dnsCacheMap) > maxCacheLen {
+		dnsCacheMap = m
+	} else {
+		for k, v := range m {
+			dnsCacheMap[k] = v
+		}
+	}
+	dnsCacheTime = time.Now()
+	cp := make(map[string]string, len(dnsCacheMap))
+	for k, v := range dnsCacheMap {
+		cp[k] = v
+	}
+	dnsCacheMu.Unlock()
+	return cp, "adguard"
 }
 
 func lookupRDNSQuick(ip string) string {
