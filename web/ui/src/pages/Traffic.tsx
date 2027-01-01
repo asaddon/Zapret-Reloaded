@@ -52,6 +52,21 @@ function isIssueOutcome(o?: SiteDetectResult['outcome']): boolean {
   return o === 'blocked' || o === 'broken' || o === 'fake_dns'
 }
 
+function formatSource(src?: string): string {
+  if (!src) return 'reverse DNS'
+  const labels: Record<string, string> = {
+    sni: 'Engine SNI',
+    adguard: 'AdGuard Home',
+    dnsmasq: 'dnsmasq',
+    rdns: 'reverse DNS',
+    conntrack: 'reverse DNS',
+  }
+  return src
+    .split('+')
+    .map((s) => labels[s] || s)
+    .join(' + ')
+}
+
 export default function Traffic() {
   const qc = useQueryClient()
   const [webOnly, setWebOnly] = useState(true)
@@ -447,7 +462,7 @@ export default function Traffic() {
 
         <Box sx={{ px: 2, py: 1, borderTop: 1, borderColor: 'divider' }}>
           <Typography variant="caption" color="text.secondary">
-            Source: conntrack + {traffic.data?.source === 'adguard' ? 'AdGuard Home DNS log' : 'reverse DNS'} · Showing {rows.length} of {deviceRows.length} groups · Click Check on any domain to test Direct vs Zapret
+            Source: conntrack + {formatSource(traffic.data?.source)} · Showing {rows.length} of {deviceRows.length} groups · Click Check on any domain to test Direct vs Zapret
           </Typography>
         </Box>
       </Paper>

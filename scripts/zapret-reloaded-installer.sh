@@ -177,7 +177,7 @@ fetch_and_install()
 	# scripts live in the addon dir; user data (config, lists) is never overwritten.
 	# replace via temp file + mv so running scripts/binaries keep their old inode (no "text file busy",
 	# and this installer is not rewritten underneath the shell that is executing it)
-	for f in "$src/scripts"/*.sh; do
+	for f in "$src/scripts"/*.sh "$src/scripts"/*.lua; do
 		[ -f "$f" ] && install_file "$f" "$ADDON_DIR/$(basename "$f")"
 	done
 	# remove legacy background site scanner if present
@@ -303,7 +303,7 @@ do_uninstall()
 	if ask "Also delete your config and lists in $ADDON_DIR?"; then
 		rm -rf "$ENGINE_DIR" "$WEB" "$ADDON_DIR"
 	else
-		rm -rf "$ENGINE_DIR" "$WEB" "$BIN_DIR_FILE" "$VERSION_FILE" "$CTL" "$ADDON_DIR/blockcheck-run.sh" "$ADDON_DIR/site-check.sh" "$ADDON_DIR/ipfix-scan.sh" "$ADDON_DIR/ipfix.enabled"
+		rm -rf "$ENGINE_DIR" "$WEB" "$BIN_DIR_FILE" "$VERSION_FILE" "$CTL" "$ADDON_DIR/blockcheck-run.sh" "$ADDON_DIR/site-check.sh" "$ADDON_DIR/zr-sni.lua" "$ADDON_DIR/ipfix-scan.sh" "$ADDON_DIR/ipfix.enabled"
 	fi
 	is_usb_dir "$BIN_DIR" && rmdir "$BIN_DIR" 2>/dev/null || true
 	say "Zapret-Reloaded removed"

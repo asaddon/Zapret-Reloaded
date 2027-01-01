@@ -165,6 +165,13 @@ daemon_start()
 	if [ -s "$HOSTLIST_STUBBORN" ] && awk '!/^[[:space:]]*(#|$)/ { f=1; exit } END { exit !f }' "$HOSTLIST_STUBBORN" 2>/dev/null; then
 		has_stubborn=1
 	fi
+	local sni_init= sni_hook=
+	if [ -f "$ADDON_DIR/zr-sni.lua" ]; then
+		touch /tmp/zapret-reloaded-sni.map 2>/dev/null
+		chmod 0666 /tmp/zapret-reloaded-sni.map 2>/dev/null
+		sni_init="--lua-init=@$ADDON_DIR/zr-sni.lua"
+		sni_hook="--payload=tls_client_hello,http_req --lua-desync=zr_sni_log --payload=all"
+	fi
 	# STRATEGY is intentionally word-split (globbing off so * ? [ stay literal)
 	set -f
 	if [ "$has_stubborn" = 1 ]; then
@@ -173,15 +180,17 @@ daemon_start()
 			--qnum="$QNUM" --fwmark="$DESYNC_MARK" \
 			--lua-init=@"$ZAPRET_DIR/lua/zapret-lib.lua" \
 			--lua-init=@"$ZAPRET_DIR/lua/zapret-antidpi.lua" \
-			--filter-l7=tls --hostlist="$HOSTLIST_STUBBORN" $excl $STUBBORN_STRATEGY \
-			--new $excl $auto_args $STRATEGY
+			$sni_init \
+			--filter-l7=tls --hostlist="$HOSTLIST_STUBBORN" $excl $sni_hook $STUBBORN_STRATEGY \
+			--new $excl $auto_args $sni_hook $STRATEGY
 	else
 		# shellcheck disable=SC2086
 		"$ENGINE" --daemon --pidfile="$PIDFILE" --uid=1:1 --chdir=/tmp \
 			--qnum="$QNUM" --fwmark="$DESYNC_MARK" \
 			--lua-init=@"$ZAPRET_DIR/lua/zapret-lib.lua" \
 			--lua-init=@"$ZAPRET_DIR/lua/zapret-antidpi.lua" \
-			$excl $auto_args $STRATEGY
+			$sni_init \
+			$excl $auto_args $sni_hook $STRATEGY
 	fi
 	local rc=$?
 	set +f

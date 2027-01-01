@@ -218,57 +218,146 @@ func scanAGHQueryLogTail(pth string, maxRead int64, dst map[string]string) int64
 	return fi.Size()
 }
 
+const sniMapFile = "/tmp/zapret-reloaded-sni.map"
+
+func findDnsmasqLog() string {
+	for _, pth := range []string{
+		"/opt/var/log/dnsmasq.log",
+		"/tmp/dnsmasq.log",
+		"/jffs/dnsmasq.log",
+	} {
+		if _, err := os.Stat(pth); err == nil {
+			return pth
+		}
+	}
+	return ""
+}
+
+func scanDnsmasqLogTail(pth string, maxRead int64, dst map[string]string) bool {
+	f, err := os.Open(pth)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	if fi.Size() > maxRead {
+		_, _ = f.Seek(fi.Size()-maxRead, io.SeekStart)
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 32*1024), 128*1024)
+	first := fi.Size() > maxRead
+	for sc.Scan() {
+		if first {
+			first = false
+			continue
+		}
+		line := sc.Text()
+		idx := strings.Index(line, " reply ")
+		if idx < 0 {
+			continue
+		}
+		f := strings.Fields(line[idx+7:])
+		if len(f) < 3 || f[1] != "is" {
+			continue
+		}
+		dom := strings.TrimSuffix(strings.ToLower(f[0]), ".")
+		ip := f[2]
+		if dom == "" || !isPublicIPv4(ip) {
+			continue
+		}
+		dst[ip] = dom
+	}
+	return true
+}
+
+func loadSNIMap(dst map[string]string) bool {
+	f, err := os.Open(sniMapFile)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	found := false
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) != 2 || !isPublicIPv4(fields[0]) {
+			continue
+		}
+		dst[fields[0]] = strings.ToLower(strings.TrimSuffix(fields[1], "."))
+		found = true
+	}
+	return found
+}
+
 func loadDNSDomainMap() (map[string]string, string) {
 	dnsCacheMu.Lock()
 	cold := len(dnsCacheMap) == 0
-	if !cold && time.Since(dnsCacheTime) < 10*time.Second {
-		cp := make(map[string]string, len(dnsCacheMap))
-		for k, v := range dnsCacheMap {
-			cp[k] = v
-		}
-		dnsCacheMu.Unlock()
-		return cp, "adguard"
-	}
+	needRefresh := cold || time.Since(dnsCacheTime) >= 10*time.Second
 	dnsCacheMu.Unlock()
 
-	pth := findAGHQueryLog()
-	if pth == "" {
-		return map[string]string{}, "conntrack"
-	}
-	const (
-		coldMaxRead = 2 * 1024 * 1024
-		warmMaxRead = 512 * 1024
-		maxCacheLen = 4000
-	)
-	m := map[string]string{}
-	maxRead := int64(warmMaxRead)
-	if cold {
-		maxRead = coldMaxRead
-		if strings.HasSuffix(pth, "querylog.json") {
-			if fi, err := os.Stat(pth); err == nil && fi.Size() < warmMaxRead {
-				scanAGHQueryLogTail(pth+".1", warmMaxRead, m)
+	aghPath := findAGHQueryLog()
+	dmPath := findDnsmasqLog()
+	var sources []string
+
+	if needRefresh && (aghPath != "" || dmPath != "") {
+		const (
+			coldMaxRead = 2 * 1024 * 1024
+			warmMaxRead = 512 * 1024
+			maxCacheLen = 4000
+		)
+		m := map[string]string{}
+		maxRead := int64(warmMaxRead)
+		if cold {
+			maxRead = coldMaxRead
+		}
+		if dmPath != "" {
+			scanDnsmasqLogTail(dmPath, maxRead, m)
+		}
+		if aghPath != "" {
+			if cold && strings.HasSuffix(aghPath, "querylog.json") {
+				if fi, err := os.Stat(aghPath); err == nil && fi.Size() < warmMaxRead {
+					scanAGHQueryLogTail(aghPath+".1", warmMaxRead, m)
+				}
+			}
+			scanAGHQueryLogTail(aghPath, maxRead, m)
+		}
+		dnsCacheMu.Lock()
+		if len(dnsCacheMap) > maxCacheLen {
+			dnsCacheMap = m
+		} else {
+			for k, v := range m {
+				dnsCacheMap[k] = v
 			}
 		}
-	}
-	if scanAGHQueryLogTail(pth, maxRead, m) < 0 {
-		return map[string]string{}, "conntrack"
+		dnsCacheTime = time.Now()
+		dnsCacheMu.Unlock()
 	}
 
 	dnsCacheMu.Lock()
-	if len(dnsCacheMap) > maxCacheLen {
-		dnsCacheMap = m
-	} else {
-		for k, v := range m {
-			dnsCacheMap[k] = v
-		}
-	}
-	dnsCacheTime = time.Now()
-	cp := make(map[string]string, len(dnsCacheMap))
+	cp := make(map[string]string, len(dnsCacheMap)+64)
 	for k, v := range dnsCacheMap {
 		cp[k] = v
 	}
 	dnsCacheMu.Unlock()
-	return cp, "adguard"
+
+	// Engine SNI / HTTP Host overlay takes highest priority (works without AGH or even with private DoH)
+	if loadSNIMap(cp) {
+		sources = append(sources, "sni")
+	}
+	if aghPath != "" {
+		sources = append(sources, "adguard")
+	}
+	if dmPath != "" {
+		sources = append(sources, "dnsmasq")
+	}
+	src := "rdns"
+	if len(sources) > 0 {
+		src = strings.Join(sources, "+")
+	}
+	return cp, src
 }
 
 func lookupRDNSQuick(ip string) string {
