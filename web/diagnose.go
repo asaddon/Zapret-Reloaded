@@ -67,6 +67,7 @@ func normalizeDomainInput(raw string) (string, error) {
 	} else {
 		s = strings.TrimPrefix(s, "//")
 	}
+	s = strings.TrimPrefix(s, "*.")
 	if i := strings.IndexAny(s, "/?#"); i >= 0 {
 		s = s[:i]
 	}
@@ -111,7 +112,7 @@ func normalizeHostlistLine(line string) string {
 	if l == "" || strings.HasPrefix(l, "#") {
 		return l
 	}
-	if strings.Contains(l, "://") || strings.ContainsAny(l, "/?#") {
+	if strings.HasPrefix(l, "*.") || strings.Contains(l, "://") || strings.ContainsAny(l, "/?#") {
 		if dom, err := normalizeDomainInput(l); err == nil {
 			return dom
 		}
