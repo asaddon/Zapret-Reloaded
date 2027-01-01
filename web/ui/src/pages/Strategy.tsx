@@ -1047,7 +1047,7 @@ export default function Strategy() {
                     </Typography>
                   ) : (
                     <List disablePadding>
-                      {deepRows.map(({ c, origIdx, key, liveRes }) => {
+                      {deepRows.map(({ c, key, liveRes }) => {
                         const isCurrent = c.strategy === current
                         const isCurrentStubborn = !!stubbornStrat && c.strategy.trim() === stubbornStrat.trim()
                         const isBest = key === bestDeepKey
@@ -1055,7 +1055,7 @@ export default function Strategy() {
                         return (
                           <StrategyRow
                             key={key}
-                            title={`#${origIdx + 1} ${describeStrategy(c.strategy)}`}
+                            title={describeStrategy(c.strategy)}
                             subtitle={`${explainStrategy(c.strategy)}${covText}`}
                             strategy={c.strategy}
                             liveRes={liveRes}
