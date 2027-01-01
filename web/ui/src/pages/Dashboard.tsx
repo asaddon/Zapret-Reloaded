@@ -7,7 +7,7 @@ import StopIcon from '@mui/icons-material/StopRounded'
 import RestartIcon from '@mui/icons-material/RestartAltRounded'
 import CodeIcon from '@mui/icons-material/CodeRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, describeStrategy, fmtBytes, fmtDuration, Preset, Status, WatchdogState } from '../api'
+import { api, describeStrategy, explainStrategy, fmtBytes, fmtDuration, Preset, Status, WatchdogState } from '../api'
 import { Mono, Section, StateChip, toast } from '../components'
 
 function watchdogChipMeta(st?: string): { label: string; color: 'success' | 'warning' | 'error' | 'info' | 'default' } {
@@ -234,7 +234,7 @@ export default function Dashboard() {
 
       <Section
         title="Active strategy"
-        subtitle={activePreset ? activePreset.description : 'Change or test strategies on the Strategy tab'}
+        subtitle={activePreset ? activePreset.description : explainStrategy(s.strategy)}
         action={
           <Button size="small" startIcon={<CodeIcon />} onClick={() => setShowFlags((v) => !v)}>
             {showFlags ? 'Hide flags' : 'Technical flags'}
@@ -243,7 +243,7 @@ export default function Dashboard() {
       >
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
           <Typography variant="h6" sx={{ fontWeight: 600 }}>
-            {activePreset ? activePreset.name : 'Custom strategy'}
+            {activePreset ? activePreset.name : describeStrategy(s.strategy)}
           </Typography>
           {stubbornCount > 0 && (
             <Chip
@@ -257,19 +257,19 @@ export default function Dashboard() {
           )}
         </Stack>
         {stubbornCount > 0 && stubbornStrat && (
-          <Stack
-            direction="row"
-            spacing={1}
-            sx={{ mt: 1.25, pt: 1.25, borderTop: 1, borderColor: 'divider', alignItems: 'center', flexWrap: 'wrap' }}
-            useFlexGap
-          >
-            <Typography variant="body2" color="text.secondary">
-              Stubborn ({stubbornCount} {stubbornCount === 1 ? 'site' : 'sites'}):
+          <Box sx={{ mt: 1.25, pt: 1.25, borderTop: 1, borderColor: 'divider' }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+              <Typography variant="body2" color="text.secondary">
+                Stubborn ({stubbornCount} {stubbornCount === 1 ? 'site' : 'sites'}):
+              </Typography>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                {stubbornPreset ? stubbornPreset.name : describeStrategy(stubbornStrat)}
+              </Typography>
+            </Stack>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
+              {stubbornPreset ? stubbornPreset.description : explainStrategy(stubbornStrat)}
             </Typography>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>
-              {stubbornPreset ? stubbornPreset.name : describeStrategy(stubbornStrat)}
-            </Typography>
-          </Stack>
+          </Box>
         )}
         <Collapse in={showFlags}>
           <Stack spacing={1.25} sx={{ mt: 1.5 }}>

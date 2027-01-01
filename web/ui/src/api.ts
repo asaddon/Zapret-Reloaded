@@ -313,11 +313,75 @@ export function describeStrategy(raw: string): string {
   else if (synBlob) tags.push(synBlob[1])
   if (/badsum/.test(raw)) tags.push('bad checksum')
   if (/tcp_md5/.test(raw)) tags.push('TCP MD5')
+  if (/tcp_ts_up/.test(raw)) tags.push('shifted timestamp')
   if (/blob=0x00000000/.test(raw)) tags.push('zero fake')
   if (/--lua-desync=send/.test(raw)) tags.push('+ extra send')
   const ttl = raw.match(/ip_ttl=(\d+)/)
   if (ttl) tags.push(`TTL ${ttl[1]}`)
   if (/ip_autottl/.test(raw)) tags.push('auto-TTL')
+  const cutoff = raw.match(/cutoff=([A-Za-z0-9]+)/)
+  if (cutoff) tags.push(`cutoff ${cutoff[1]}`)
   const base = parts.length ? parts.join(' + ') : 'Custom strategy'
   return tags.length ? `${base} (${tags.join(', ')})` : base
+}
+
+export function explainStrategy(raw: string): string {
+  const s = (raw || '').trim()
+  if (!s) return 'No strategy flags configured.'
+  const bits: string[] = []
+
+  if (/--lua-desync=wssize_fixer/.test(s)) {
+    bits.push('shrinks the server TCP window to break up replies (with an auto-fix for sites that stall)')
+  } else if (/--lua-desync=wssize/.test(s)) {
+    bits.push('shrinks the TCP receive window so the server splits its reply into smaller pieces')
+  }
+
+  if (/--lua-desync=syndata/.test(s)) {
+    bits.push('sends decoy data inside the very first connection packet (SYN)')
+  }
+
+  if (/--lua-desync=fake\b/.test(s)) {
+    const tricks: string[] = []
+    const ttl = s.match(/ip_ttl=(\d+)/)
+    if (ttl) tricks.push(`TTL ${ttl[1]} so it expires before the server`)
+    if (/ip_autottl/.test(s)) tricks.push('auto-TTL tuned to ISP distance')
+    if (/badsum/.test(s)) tricks.push('an invalid checksum the server drops')
+    if (/tcp_md5/.test(s)) tricks.push('a fake TCP MD5 option')
+    if (/tcp_ts_up/.test(s)) tricks.push('a shifted TCP timestamp')
+    bits.push(tricks.length ? `injects a decoy packet using ${tricks.join(' and ')}` : 'injects a decoy packet to confuse ISP inspection')
+  }
+
+  if (/--lua-desync=hostfakesplit/.test(s)) {
+    bits.push('wraps the real website name between fake hostname segments')
+  } else if (/--lua-desync=fakedsplit/.test(s)) {
+    bits.push('splits the website name into small pieces mixed with fake data')
+  }
+
+  if (/--lua-desync=multidisorder/.test(s)) {
+    if (/seqovl/.test(s)) {
+      bits.push('splits the request into overlapping pieces sent out of order')
+    } else if (/pos=sniext/.test(s)) {
+      bits.push('splits the TLS hostname field and sends the pieces out of order')
+    } else if (/pos=midsld/.test(s)) {
+      bits.push('cuts the domain name in half and sends the pieces out of order')
+    } else {
+      bits.push('splits the request and sends the pieces out of order')
+    }
+  } else if (/--lua-desync=multisplit/.test(s)) {
+    if (/seqovl/.test(s)) {
+      bits.push('splits the request into overlapping TCP chunks')
+    } else {
+      bits.push('breaks the website name across multiple small TCP packets')
+    }
+  } else if (/--lua-desync=tcpseg/.test(s)) {
+    bits.push(/seqovl/.test(s) ? 'resends the request as overlapping TCP segments' : 'sends the request as custom TCP segments')
+  }
+
+  if (/--lua-desync=oob/.test(s)) {
+    bits.push('inserts an urgent (OOB) byte to throw off DPI parsers')
+  }
+
+  if (!bits.length) return 'Custom packet-modification flags.'
+  const joined = bits.length === 1 ? bits[0] : bits.slice(0, -1).join(', ') + ', and ' + bits[bits.length - 1]
+  return joined.charAt(0).toUpperCase() + joined.slice(1) + '.'
 }

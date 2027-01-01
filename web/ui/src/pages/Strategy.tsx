@@ -15,7 +15,7 @@ import PlayIcon from '@mui/icons-material/PlayArrowRounded'
 import CodeIcon from '@mui/icons-material/CodeRounded'
 import AddIcon from '@mui/icons-material/AddCircleOutlineRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, Candidate, describeStrategy, Preset, PresetResult, ProbeResult, QuickScanState, ScanState, SiteResult, Status } from '../api'
+import { api, Candidate, describeStrategy, explainStrategy, Preset, PresetResult, ProbeResult, QuickScanState, ScanState, SiteResult, Status } from '../api'
 import { LogBox, Mono, toast } from '../components'
 
 interface StubbornResp {
@@ -683,35 +683,35 @@ export default function Strategy() {
             </Typography>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', mt: 0.25 }} useFlexGap>
               <Typography variant="h6" sx={{ fontWeight: 600 }}>
-                {matchedPreset ? matchedPreset.name : 'Custom strategy'}
+                {matchedPreset ? matchedPreset.name : describeStrategy(current)}
               </Typography>
               <Chip size="small" color="primary" label="Active" />
             </Stack>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              {matchedPreset ? matchedPreset.description : describeStrategy(current)}
+              {matchedPreset ? matchedPreset.description : explainStrategy(current)}
             </Typography>
             {stubbornCount > 0 && (
-              <Stack
-                direction="row"
-                spacing={1}
-                sx={{ mt: 1.5, pt: 1.25, borderTop: 1, borderColor: 'divider', alignItems: 'center', flexWrap: 'wrap' }}
-                useFlexGap
-              >
-                <Typography variant="body2" color="text.secondary">
-                  Stubborn ({stubbornCount} {stubbornCount === 1 ? 'site' : 'sites'}):
+              <Box sx={{ mt: 1.5, pt: 1.25, borderTop: 1, borderColor: 'divider' }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+                  <Typography variant="body2" color="text.secondary">
+                    Stubborn ({stubbornCount} {stubbornCount === 1 ? 'site' : 'sites'}):
+                  </Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                    {stubbornPreset ? stubbornPreset.name : stubbornStrat ? describeStrategy(stubbornStrat) : 'Window shrink'}
+                  </Typography>
+                  <Chip
+                    size="small"
+                    color="info"
+                    variant="outlined"
+                    clickable
+                    label="Multi-profile"
+                    onClick={() => (window.location.hash = 'settings')}
+                  />
+                </Stack>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
+                  {stubbornPreset ? stubbornPreset.description : explainStrategy(stubbornStrat)}
                 </Typography>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {stubbornPreset ? stubbornPreset.name : stubbornStrat ? describeStrategy(stubbornStrat) : 'Window shrink'}
-                </Typography>
-                <Chip
-                  size="small"
-                  color="info"
-                  variant="outlined"
-                  clickable
-                  label="Multi-profile"
-                  onClick={() => (window.location.hash = 'settings')}
-                />
-              </Stack>
+              </Box>
             )}
           </Box>
           <Button
@@ -1056,7 +1056,7 @@ export default function Strategy() {
                           <StrategyRow
                             key={key}
                             title={`#${origIdx + 1} ${describeStrategy(c.strategy)}`}
-                            subtitle={`Deep Scan${covText}`}
+                            subtitle={`${explainStrategy(c.strategy)}${covText}`}
                             strategy={c.strategy}
                             liveRes={liveRes}
                             baseCdnAvg={deepBaseCdnAvg}
@@ -1101,6 +1101,11 @@ export default function Strategy() {
                 placeholder="--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:ip_ttl=5"
                 slotProps={{ input: { sx: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 13 } } }}
               />
+              {custom.trim() && (
+                <Typography variant="body2" color="text.secondary">
+                  <strong>{describeStrategy(custom)}</strong> — {explainStrategy(custom)}
+                </Typography>
+              )}
               <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap' }} useFlexGap>
                 <Button
                   variant="outlined"

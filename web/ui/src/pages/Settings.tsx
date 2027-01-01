@@ -4,7 +4,7 @@ import CodeIcon from '@mui/icons-material/CodeRounded'
 import RefreshIcon from '@mui/icons-material/RefreshRounded'
 import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '../api'
+import { api, describeStrategy, explainStrategy } from '../api'
 import { Section, toast } from '../components'
 
 const fields = [
@@ -217,6 +217,11 @@ export default function Settings() {
         />
         <Collapse in={showStubFlags}>
           <Stack spacing={1} sx={{ mt: 2 }}>
+            {stubStrat.trim() && (
+              <Typography variant="body2" color="text.secondary">
+                <strong>{describeStrategy(stubStrat)}</strong> — {explainStrategy(stubStrat)}
+              </Typography>
+            )}
             <TextField
               label="Stubborn-site strategy flags"
               multiline
