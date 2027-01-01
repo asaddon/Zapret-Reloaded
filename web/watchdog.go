@@ -64,9 +64,32 @@ func newWatchdogMgr() *watchdogMgr {
 
 func watchdogPath() string { return p("watchdog.json") }
 
+func defaultMainWatchdogDomains() string {
+	stubSet := map[string]bool{}
+	for _, d := range readStubbornDomains(0) {
+		stubSet[strings.ToLower(d)] = true
+	}
+	filter := func(in []string) []string {
+		var out []string
+		for _, d := range in {
+			if !stubSet[strings.ToLower(d)] {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+	if kept := filter(strings.Fields(scanDomains())); len(kept) > 0 {
+		return strings.Join(kept, " ")
+	}
+	if kept := filter([]string{"pornhub.com", "xvideos.com", "xnxx.com"}); len(kept) > 0 {
+		return strings.Join(kept, " ")
+	}
+	return "pornhub.com xvideos.com"
+}
+
 func normalizeWatchdogConfig(c watchdogConfig) watchdogConfig {
 	if strings.TrimSpace(c.Domains) == "" {
-		c.Domains = scanDomains()
+		c.Domains = defaultMainWatchdogDomains()
 	}
 	c.StubbornDomains = strings.TrimSpace(c.StubbornDomains)
 	if c.IntervalMin < 5 {
@@ -143,6 +166,7 @@ func (w *watchdogMgr) loadLocked() {
 		if !st.Config.Enabled {
 			st.Main.Status = "disabled"
 			st.Stubborn.Status = "disabled"
+			st.NextCheck = ""
 		} else {
 			if st.Main.Status == "" || st.Main.Status == "healing" {
 				st.Main.Status = "idle"
@@ -398,8 +422,8 @@ func (w *watchdogMgr) checkAndHealProfile(ctx context.Context, qs *quickScanMgr,
 
 	ps.FailCount++
 	ps.Status = "degraded"
-	ps.LastReason = fmt.Sprintf("Failed: %s (%d/%d retries)", strings.Join(failed, ", "), ps.FailCount, cfg.MaxRetries)
-	w.addEventLocked("degraded", fmt.Sprintf("[%s] %s", label, ps.LastReason))
+	ps.LastReason = fmt.Sprintf("Failed: %s", strings.Join(failed, ", "))
+	w.addEventLocked("degraded", fmt.Sprintf("[%s] Failed: %s (%d/%d retries)", label, strings.Join(failed, ", "), ps.FailCount, cfg.MaxRetries))
 
 	inCooldown := false
 	if ps.CooldownUntil != "" {
@@ -556,7 +580,11 @@ func (w *watchdogMgr) runCheck(ctx context.Context, qs *quickScanMgr, manual boo
 	if !anySanOK {
 		w.mu.Lock()
 		w.state.LastCheck = now.Format(time.RFC3339)
-		w.state.NextCheck = now.Add(time.Duration(cfg.IntervalMin) * time.Minute).Format(time.RFC3339)
+		if cfg.Enabled {
+			w.state.NextCheck = now.Add(time.Duration(cfg.IntervalMin) * time.Minute).Format(time.RFC3339)
+		} else {
+			w.state.NextCheck = ""
+		}
 		w.state.Main.LastReason = "Internet / CDNs unreachable, skipped check"
 		w.addEventLocked("error", w.state.Main.LastReason)
 		w.syncOverallLocked()
@@ -567,13 +595,17 @@ func (w *watchdogMgr) runCheck(ctx context.Context, qs *quickScanMgr, manual boo
 
 	w.mu.Lock()
 	w.state.LastCheck = now.Format(time.RFC3339)
-	w.state.NextCheck = now.Add(time.Duration(cfg.IntervalMin) * time.Minute).Format(time.RFC3339)
+	if cfg.Enabled {
+		w.state.NextCheck = now.Add(time.Duration(cfg.IntervalMin) * time.Minute).Format(time.RFC3339)
+	} else {
+		w.state.NextCheck = ""
+	}
 	w.syncOverallLocked()
 	w.saveLocked()
 	w.mu.Unlock()
 
-	// 1. Main profile (Standard presets only)
-	w.checkAndHealProfile(ctx, qs, manual, cfg, "Main", "main", mainDomains, false)
+	// 1. Main profile (Standard presets only, TLS 1.2 fallback allowed)
+	w.checkAndHealProfile(ctx, qs, manual, cfg, "Main", "main", mainDomains, true)
 
 	// 2. Stubborn profile (optional, Stubborn-first presets, TLS 1.2 fallback allowed)
 	if !cfg.StubbornEnabled {

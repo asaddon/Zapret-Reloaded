@@ -124,6 +124,16 @@ export default function Watchdog() {
       .filter((d) => d && stubSet.has(d))
   }, [cfg, stubbornEntries])
 
+  const removeStubbornFromMain = () => {
+    if (!cfg) return
+    const stubSet = new Set(stubbornEntries.map((d) => d.toLowerCase()))
+    const kept = cfg.domains
+      .split(/[\s,;]+/)
+      .map((d) => d.trim())
+      .filter((d) => d && !stubSet.has(d.toLowerCase()))
+    setCfg({ ...cfg, domains: kept.length ? kept.join(' ') : 'pornhub.com xvideos.com' })
+  }
+
   const save = async () => {
     if (!cfg) return
     setSaving(true)
@@ -180,10 +190,12 @@ export default function Watchdog() {
             <Tip title={meta.tip}>
               <Chip color={meta.color} label={meta.label} />
             </Tip>
-            <Tip title="Run a check of enabled profiles right now without waiting for the timer.">
-              <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={checkNow}>
-                Check now
-              </Button>
+            <Tip title={s.config.enabled ? 'Run a check of enabled profiles right now without waiting for the timer.' : 'Enable and save Watchdog first to run checks.'}>
+              <Box component="span" sx={{ display: 'inline-flex' }}>
+                <Button size="small" variant="outlined" startIcon={<RefreshIcon />} disabled={!s.config.enabled} onClick={checkNow}>
+                  Check now
+                </Button>
+              </Box>
             </Tip>
           </Stack>
         }
@@ -283,7 +295,15 @@ export default function Watchdog() {
             />
 
             {mainStubbornOverlap.length > 0 && (
-              <Alert severity="info" sx={{ py: 0.5 }}>
+              <Alert
+                severity="info"
+                sx={{ py: 0.5 }}
+                action={
+                  <Button color="inherit" size="small" onClick={removeStubbornFromMain}>
+                    Remove from Main
+                  </Button>
+                }
+              >
                 <strong>{mainStubbornOverlap.join(', ')}</strong> {mainStubbornOverlap.length === 1 ? 'is' : 'are'} in your Stubborn sites list — keep Main watched sites separate so Main auto-heal only checks normal sites.
               </Alert>
             )}
