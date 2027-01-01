@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 import {
-  Alert, Box, Button, Chip, LinearProgress, List, ListItemButton, ListItemText, Paper, Stack,
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, ToggleButton,
-  ToggleButtonGroup, Tooltip, Typography,
+  Alert, Box, Button, Chip, LinearProgress, List, ListItemButton, ListItemText, MenuItem, Paper,
+  Select, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
+  ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material'
 import RefreshIcon from '@mui/icons-material/RefreshRounded'
 import PauseIcon from '@mui/icons-material/PauseRounded'
@@ -12,6 +12,9 @@ import SearchIcon from '@mui/icons-material/SearchRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmtBytes, SiteDetectResult, TrafficResp } from '../api'
 import { toast } from '../components'
+
+type ProfileFilter = 'all' | 'main' | 'stubborn' | 'excluded' | 'other'
+type SortBy = 'bytes' | 'flows' | 'domain'
 
 function profileColor(p: string): 'primary' | 'info' | 'warning' | 'default' {
   switch (p) {
@@ -45,13 +48,21 @@ function outcomeMeta(o: SiteDetectResult['outcome']): { label: string; color: 's
   }
 }
 
+function isIssueOutcome(o?: SiteDetectResult['outcome']): boolean {
+  return o === 'blocked' || o === 'broken' || o === 'fake_dns'
+}
+
 export default function Traffic() {
   const qc = useQueryClient()
   const [webOnly, setWebOnly] = useState(true)
   const [live, setLive] = useState(true)
   const [selectedIp, setSelectedIp] = useState<string>('')
   const [filter, setFilter] = useState('')
+  const [profileFilter, setProfileFilter] = useState<ProfileFilter>('all')
+  const [domainsOnly, setDomainsOnly] = useState(false)
   const [stalledOnly, setStalledOnly] = useState(false)
+  const [issuesOnly, setIssuesOnly] = useState(false)
+  const [sortBy, setSortBy] = useState<SortBy>('bytes')
   const [adding, setAdding] = useState('')
   const [checks, setChecks] = useState<Record<string, SiteDetectResult>>({})
   const [checkingDomain, setCheckingDomain] = useState('')
@@ -97,23 +108,68 @@ export default function Traffic() {
   }
 
   const allRows = traffic.data?.rows || []
-  const stalledCount = useMemo(() => allRows.filter((r) => r.stalled).length, [allRows])
+
+  const deviceRows = useMemo(
+    () => (selectedIp ? allRows.filter((r) => r.srcIp === selectedIp) : allRows),
+    [allRows, selectedIp],
+  )
+
+  const counts = useMemo(() => {
+    const c = { all: deviceRows.length, main: 0, stubborn: 0, excluded: 0, other: 0, stalled: 0, issues: 0 }
+    for (const r of deviceRows) {
+      if (r.profile === 'main') c.main++
+      else if (r.profile === 'stubborn') c.stubborn++
+      else if (r.profile === 'excluded') c.excluded++
+      else c.other++
+      if (r.stalled) c.stalled++
+      if (r.domain && isIssueOutcome(checks[r.domain]?.outcome)) c.issues++
+    }
+    return c
+  }, [deviceRows, checks])
+
+  const hasActiveFilter =
+    profileFilter !== 'all' || domainsOnly || stalledOnly || issuesOnly || filter.trim() !== ''
+
+  const clearFilters = () => {
+    setProfileFilter('all')
+    setDomainsOnly(false)
+    setStalledOnly(false)
+    setIssuesOnly(false)
+    setFilter('')
+  }
 
   const rows = useMemo(() => {
     const q = filter.trim().toLowerCase()
-    return allRows.filter((r) => {
-      if (selectedIp && r.srcIp !== selectedIp) return false
+    const filtered = deviceRows.filter((r) => {
+      if (profileFilter !== 'all' && r.profile !== profileFilter) return false
+      if (domainsOnly && !r.domain) return false
       if (stalledOnly && !r.stalled) return false
+      if (issuesOnly && (!r.domain || !isIssueOutcome(checks[r.domain]?.outcome))) return false
       if (!q) return true
+      const outcomeLabel = r.domain && checks[r.domain] ? outcomeMeta(checks[r.domain].outcome).label.toLowerCase() : ''
       return (
         r.domain.toLowerCase().includes(q) ||
         r.dstIp.includes(q) ||
         r.device.toLowerCase().includes(q) ||
         r.srcIp.includes(q) ||
-        r.profile.includes(q)
+        r.profile.includes(q) ||
+        outcomeLabel.includes(q)
       )
     })
-  }, [allRows, selectedIp, stalledOnly, filter])
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'flows') {
+        if (b.flows !== a.flows) return b.flows - a.flows
+        return b.bytes - a.bytes
+      }
+      if (sortBy === 'domain') {
+        const la = (a.domain || a.dstIp).toLowerCase()
+        const lb = (b.domain || b.dstIp).toLowerCase()
+        return la.localeCompare(lb)
+      }
+      if (b.bytes !== a.bytes) return b.bytes - a.bytes
+      return b.packets - a.packets
+    })
+  }, [deviceRows, profileFilter, domainsOnly, stalledOnly, issuesOnly, filter, checks, sortBy])
 
   const devices = traffic.data?.devices || []
 
@@ -159,21 +215,11 @@ export default function Traffic() {
         >
           <TextField
             size="small"
-            placeholder="Filter domain, IP, device…"
+            placeholder="Filter domain, IP, device, status…"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             sx={{ minWidth: 200, flex: 1 }}
           />
-          {stalledCount > 0 && (
-            <Chip
-              size="small"
-              clickable
-              color="warning"
-              variant={stalledOnly ? 'filled' : 'outlined'}
-              label={`Stalled (${stalledCount})`}
-              onClick={() => setStalledOnly((v) => !v)}
-            />
-          )}
           <ToggleButtonGroup
             size="small"
             exclusive
@@ -194,6 +240,89 @@ export default function Traffic() {
           <Button size="small" startIcon={<RefreshIcon />} onClick={() => traffic.refetch()}>
             Refresh
           </Button>
+        </Stack>
+
+        {/* Filter & Sort bar */}
+        <Stack
+          direction="row"
+          spacing={0.75}
+          sx={{
+            px: 2,
+            py: 1.25,
+            borderBottom: 1,
+            borderColor: 'divider',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 0.75,
+          }}
+          useFlexGap
+        >
+          {(
+            [
+              { key: 'all', label: `All (${counts.all})`, color: 'default' as const },
+              { key: 'main', label: `Main (${counts.main})`, color: 'primary' as const },
+              { key: 'stubborn', label: `Stubborn (${counts.stubborn})`, color: 'info' as const },
+              { key: 'excluded', label: `Excluded (${counts.excluded})`, color: 'warning' as const },
+              { key: 'other', label: `Other (${counts.other})`, color: 'default' as const },
+            ] as const
+          ).map((pf) => (
+            <Chip
+              key={pf.key}
+              size="small"
+              clickable
+              color={profileFilter === pf.key ? pf.color : 'default'}
+              variant={profileFilter === pf.key ? 'filled' : 'outlined'}
+              label={pf.label}
+              onClick={() => setProfileFilter(pf.key)}
+            />
+          ))}
+
+          <Box sx={{ width: 1, height: 18, bgcolor: 'divider', mx: 0.5, display: { xs: 'none', sm: 'block' } }} />
+
+          <Chip
+            size="small"
+            clickable
+            color={domainsOnly ? 'primary' : 'default'}
+            variant={domainsOnly ? 'filled' : 'outlined'}
+            label="Domains only"
+            onClick={() => setDomainsOnly((v) => !v)}
+          />
+          <Chip
+            size="small"
+            clickable
+            color={stalledOnly || counts.stalled > 0 ? 'warning' : 'default'}
+            variant={stalledOnly ? 'filled' : 'outlined'}
+            label={`Stalled (${counts.stalled})`}
+            onClick={() => setStalledOnly((v) => !v)}
+          />
+          {(counts.issues > 0 || issuesOnly) && (
+            <Chip
+              size="small"
+              clickable
+              color="error"
+              variant={issuesOnly ? 'filled' : 'outlined'}
+              label={`Issues (${counts.issues})`}
+              onClick={() => setIssuesOnly((v) => !v)}
+            />
+          )}
+
+          <Box sx={{ flex: 1 }} />
+
+          {hasActiveFilter && (
+            <Button size="small" color="inherit" onClick={clearFilters}>
+              Clear
+            </Button>
+          )}
+          <Select
+            size="small"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortBy)}
+            sx={{ minWidth: 120, '& .MuiSelect-select': { py: 0.5, fontSize: 13 } }}
+          >
+            <MenuItem value="bytes">Sort: Bytes</MenuItem>
+            <MenuItem value="flows">Sort: Flows</MenuItem>
+            <MenuItem value="domain">Sort: A–Z</MenuItem>
+          </Select>
         </Stack>
 
         {traffic.isLoading && <LinearProgress />}
@@ -313,7 +442,7 @@ export default function Traffic() {
 
         <Box sx={{ px: 2, py: 1, borderTop: 1, borderColor: 'divider' }}>
           <Typography variant="caption" color="text.secondary">
-            Source: conntrack + {traffic.data?.source === 'adguard' ? 'AdGuard Home DNS log' : 'reverse DNS'} · Showing {rows.length} groups · Click Check on any domain to test Direct vs Zapret
+            Source: conntrack + {traffic.data?.source === 'adguard' ? 'AdGuard Home DNS log' : 'reverse DNS'} · Showing {rows.length} of {deviceRows.length} groups · Click Check on any domain to test Direct vs Zapret
           </Typography>
         </Box>
       </Paper>
