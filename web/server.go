@@ -88,6 +88,7 @@ func serve() error {
 
 	mux.HandleFunc("GET /api/traffic", s.auth(s.getTrafficAPI))
 	mux.HandleFunc("POST /api/traffic/list", s.auth(s.postTrafficList))
+	mux.HandleFunc("POST /api/traffic/check", s.auth(s.postTrafficCheck))
 
 	mux.HandleFunc("GET /api/scan", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, getScan()) }))
 	mux.HandleFunc("POST /api/scan", s.auth(s.postScan))
@@ -740,6 +741,26 @@ func (s *server) postTrafficList(w http.ResponseWriter, r *http.Request) {
 		appendServiceLog("traffic", "added %s to %s list", req.Domain, req.List)
 	}
 	writeJSON(w, map[string]any{"ok": true, "added": added, "list": req.List})
+}
+
+func (s *server) postTrafficCheck(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Domain string `json:"domain"`
+	}
+	if readBody(r, &req) != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	res, err := s.det.CheckOne(r.Context(), s.qs, req.Domain)
+	if err != nil {
+		code := http.StatusBadRequest
+		if strings.Contains(err.Error(), "already running") {
+			code = http.StatusConflict
+		}
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, res)
 }
 
 func (s *server) deleteQuickScan(w http.ResponseWriter, r *http.Request) {

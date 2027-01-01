@@ -8,8 +8,9 @@ import RefreshIcon from '@mui/icons-material/RefreshRounded'
 import PauseIcon from '@mui/icons-material/PauseRounded'
 import PlayIcon from '@mui/icons-material/PlayArrowRounded'
 import AddIcon from '@mui/icons-material/AddRounded'
+import SearchIcon from '@mui/icons-material/SearchRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, fmtBytes, TrafficResp } from '../api'
+import { api, fmtBytes, SiteDetectResult, TrafficResp } from '../api'
 import { toast } from '../components'
 
 function profileColor(p: string): 'primary' | 'info' | 'warning' | 'default' {
@@ -25,13 +26,35 @@ function profileColor(p: string): 'primary' | 'info' | 'warning' | 'default' {
   }
 }
 
+function outcomeMeta(o: SiteDetectResult['outcome']): { label: string; color: 'success' | 'info' | 'error' | 'warning' | 'default' } {
+  switch (o) {
+    case 'works':
+      return { label: 'Works', color: 'success' }
+    case 'fixed':
+      return { label: 'Fixed by Zapret', color: 'info' }
+    case 'blocked':
+      return { label: 'Still blocked', color: 'error' }
+    case 'broken':
+      return { label: 'Broken by Zapret', color: 'warning' }
+    case 'fake_dns':
+      return { label: 'Fake DNS', color: 'warning' }
+    case 'site_error':
+      return { label: 'Site error', color: 'default' }
+    default:
+      return { label: 'Error', color: 'default' }
+  }
+}
+
 export default function Traffic() {
   const qc = useQueryClient()
   const [webOnly, setWebOnly] = useState(true)
   const [live, setLive] = useState(true)
   const [selectedIp, setSelectedIp] = useState<string>('')
   const [filter, setFilter] = useState('')
+  const [stalledOnly, setStalledOnly] = useState(false)
   const [adding, setAdding] = useState('')
+  const [checks, setChecks] = useState<Record<string, SiteDetectResult>>({})
+  const [checkingDomain, setCheckingDomain] = useState('')
 
   const traffic = useQuery({
     queryKey: ['traffic', webOnly],
@@ -56,11 +79,31 @@ export default function Traffic() {
     }
   }
 
+  const checkDomain = async (domain: string) => {
+    setCheckingDomain(domain)
+    try {
+      const r = await api<SiteDetectResult>('/traffic/check', 'POST', { domain })
+      setChecks((prev) => ({ ...prev, [domain]: r }))
+    } catch (e: any) {
+      toast(e.message, 'error')
+    } finally {
+      setCheckingDomain('')
+    }
+  }
+
+  const openDiagnose = (domain: string) => {
+    sessionStorage.setItem('zr-diagnose-domain', domain)
+    window.location.hash = 'detector'
+  }
+
+  const allRows = traffic.data?.rows || []
+  const stalledCount = useMemo(() => allRows.filter((r) => r.stalled).length, [allRows])
+
   const rows = useMemo(() => {
-    const all = traffic.data?.rows || []
     const q = filter.trim().toLowerCase()
-    return all.filter((r) => {
+    return allRows.filter((r) => {
       if (selectedIp && r.srcIp !== selectedIp) return false
+      if (stalledOnly && !r.stalled) return false
       if (!q) return true
       return (
         r.domain.toLowerCase().includes(q) ||
@@ -70,7 +113,7 @@ export default function Traffic() {
         r.profile.includes(q)
       )
     })
-  }, [traffic.data?.rows, selectedIp, filter])
+  }, [allRows, selectedIp, stalledOnly, filter])
 
   const devices = traffic.data?.devices || []
 
@@ -87,7 +130,7 @@ export default function Traffic() {
           <ListItemButton selected={selectedIp === ''} onClick={() => setSelectedIp('')}>
             <ListItemText
               primary="All devices"
-              secondary={`${(traffic.data?.rows || []).length} groups`}
+              secondary={`${allRows.length} groups`}
               slotProps={{ primary: { fontWeight: selectedIp === '' ? 600 : 400 } }}
             />
           </ListItemButton>
@@ -121,6 +164,16 @@ export default function Traffic() {
             onChange={(e) => setFilter(e.target.value)}
             sx={{ minWidth: 200, flex: 1 }}
           />
+          {stalledCount > 0 && (
+            <Chip
+              size="small"
+              clickable
+              color="warning"
+              variant={stalledOnly ? 'filled' : 'outlined'}
+              label={`Stalled (${stalledCount})`}
+              onClick={() => setStalledOnly((v) => !v)}
+            />
+          )}
           <ToggleButtonGroup
             size="small"
             exclusive
@@ -168,63 +221,99 @@ export default function Traffic() {
                   </TableCell>
                 </TableRow>
               )}
-              {rows.map((r, i) => (
-                <TableRow key={`${r.srcIp}-${r.proto}-${r.dstIp}-${r.dport}-${i}`} hover>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                    <Tooltip title={r.srcIp}>
-                      <Typography variant="body2" sx={{ fontWeight: 500 }}>{r.device}</Typography>
-                    </Tooltip>
-                  </TableCell>
-                  <TableCell>
-                    <Typography variant="body2" sx={{ fontWeight: r.domain ? 600 : 400, wordBreak: 'break-all' }}>
-                      {r.domain || r.dstIp}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {r.domain ? `${r.dstIp}:${r.dport}` : `:${r.dport}`} · {r.flows} {r.flows === 1 ? 'flow' : 'flows'}
-                    </Typography>
-                  </TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                    <Chip size="small" variant="outlined" label={r.proto} />
-                  </TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                    <Chip size="small" color={profileColor(r.profile)} variant={r.profile === 'other' ? 'outlined' : 'filled'} label={r.profile} />
-                  </TableCell>
-                  <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-                    <Tooltip title={`${r.packets} packets`}>
-                      <span>{fmtBytes(r.bytes)}</span>
-                    </Tooltip>
-                  </TableCell>
-                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                    {r.domain && r.profile !== 'stubborn' && r.profile !== 'excluded' && (
-                      <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
-                        <Button
-                          size="small"
-                          startIcon={<AddIcon />}
-                          disabled={!!adding}
-                          onClick={() => addToList(r.domain, 'stubborn')}
-                        >
-                          Stubborn
-                        </Button>
-                        <Button
-                          size="small"
-                          color="inherit"
-                          disabled={!!adding}
-                          onClick={() => addToList(r.domain, 'exclude')}
-                        >
-                          Exclude
-                        </Button>
+              {rows.map((r, i) => {
+                const res = r.domain ? checks[r.domain] : undefined
+                const meta = res ? outcomeMeta(res.outcome) : undefined
+                return (
+                  <TableRow key={`${r.srcIp}-${r.proto}-${r.dstIp}-${r.dport}-${i}`} hover>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                      <Tooltip title={r.srcIp}>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>{r.device}</Typography>
+                      </Tooltip>
+                    </TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+                        <Typography variant="body2" sx={{ fontWeight: r.domain ? 600 : 400, wordBreak: 'break-all' }}>
+                          {r.domain || r.dstIp}
+                        </Typography>
+                        {r.stalled && (
+                          <Tooltip title={`Sent ${r.origPackets ?? 0} outgoing packets with 0 replies (${r.state || 'no reply'})`}>
+                            <Chip size="small" color="warning" variant="outlined" label="Stalled (no reply)" />
+                          </Tooltip>
+                        )}
+                        {res && meta && (
+                          <Tooltip title={`${res.reason} — click for Deep Diagnostic`}>
+                            <Chip
+                              size="small"
+                              clickable
+                              color={meta.color}
+                              label={meta.label}
+                              onClick={() => openDiagnose(r.domain)}
+                            />
+                          </Tooltip>
+                        )}
                       </Stack>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
+                      <Typography variant="caption" color="text.secondary">
+                        {r.domain ? `${r.dstIp}:${r.dport}` : `:${r.dport}`} · {r.flows} {r.flows === 1 ? 'flow' : 'flows'}
+                      </Typography>
+                    </TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                      <Chip size="small" variant="outlined" label={r.proto} />
+                    </TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                      <Chip size="small" color={profileColor(r.profile)} variant={r.profile === 'other' ? 'outlined' : 'filled'} label={r.profile} />
+                    </TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                      <Tooltip title={`${r.packets} packets (${r.origPackets ?? 0} out / ${r.replyPackets ?? 0} in)`}>
+                        <span>{fmtBytes(r.bytes)}</span>
+                      </Tooltip>
+                    </TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                      {r.domain && (
+                        <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
+                          <Button
+                            size="small"
+                            startIcon={<SearchIcon />}
+                            disabled={!!checkingDomain}
+                            onClick={() => checkDomain(r.domain)}
+                          >
+                            {checkingDomain === r.domain ? 'Checking…' : 'Check'}
+                          </Button>
+                          {r.profile !== 'stubborn' && (
+                            <Button
+                              size="small"
+                              variant={res?.outcome === 'blocked' ? 'contained' : 'text'}
+                              startIcon={<AddIcon />}
+                              disabled={!!adding}
+                              onClick={() => addToList(r.domain, 'stubborn')}
+                            >
+                              Stubborn
+                            </Button>
+                          )}
+                          {r.profile !== 'excluded' && (
+                            <Button
+                              size="small"
+                              color={res?.outcome === 'broken' ? 'warning' : 'inherit'}
+                              variant={res?.outcome === 'broken' ? 'outlined' : 'text'}
+                              disabled={!!adding}
+                              onClick={() => addToList(r.domain, 'exclude')}
+                            >
+                              Exclude
+                            </Button>
+                          )}
+                        </Stack>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
             </TableBody>
           </Table>
         </TableContainer>
 
         <Box sx={{ px: 2, py: 1, borderTop: 1, borderColor: 'divider' }}>
           <Typography variant="caption" color="text.secondary">
-            Source: conntrack + {traffic.data?.source === 'adguard' ? 'AdGuard Home DNS log' : 'reverse DNS'} · Showing {rows.length} groups
+            Source: conntrack + {traffic.data?.source === 'adguard' ? 'AdGuard Home DNS log' : 'reverse DNS'} · Showing {rows.length} groups · Click Check on any domain to test Direct vs Zapret
           </Typography>
         </Box>
       </Paper>

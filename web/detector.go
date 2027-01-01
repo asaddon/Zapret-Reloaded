@@ -175,6 +175,30 @@ func (d *detectorMgr) Start(qs *quickScanMgr, req detectorReq) (detectorState, e
 	return snap, nil
 }
 
+func (d *detectorMgr) CheckOne(ctx context.Context, qs *quickScanMgr, rawDomain string) (siteDetectResult, error) {
+	domain, err := normalizeDomainInput(rawDomain)
+	if err != nil {
+		return siteDetectResult{}, err
+	}
+	_, wanIf, testQnum, err := resolveRuntimeParams()
+	if err != nil {
+		return siteDetectResult{}, err
+	}
+	if !qs.AcquireTestSlot() {
+		return siteDetectResult{}, fmt.Errorf("another scan or check is already running")
+	}
+	defer qs.ReleaseTestSlot()
+
+	if err := setupTestFirewall(wanIf, testQnum, false); err != nil {
+		return siteDetectResult{}, err
+	}
+	defer cleanupTestFirewall()
+
+	cCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	return detectOne(cCtx, domain, true, true), nil
+}
+
 func (d *detectorMgr) run(ctx context.Context, qs *quickScanMgr, wanIf string, testQnum int, domains []string, checkDNS, tryTLS12 bool) {
 	defer func() {
 		cleanupTestFirewall()

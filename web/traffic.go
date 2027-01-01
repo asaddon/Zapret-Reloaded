@@ -25,17 +25,20 @@ type trafficDevice struct {
 }
 
 type trafficRow struct {
-	Device  string `json:"device"`
-	SrcIP   string `json:"srcIp"`
-	Proto   string `json:"proto"`
-	Domain  string `json:"domain"`
-	DstIP   string `json:"dstIp"`
-	Dport   int    `json:"dport"`
-	Flows   int    `json:"flows"`
-	Packets int64  `json:"packets"`
-	Bytes   int64  `json:"bytes"`
-	State   string `json:"state"`
-	Profile string `json:"profile"` // main | stubborn | excluded | other
+	Device       string `json:"device"`
+	SrcIP        string `json:"srcIp"`
+	Proto        string `json:"proto"`
+	Domain       string `json:"domain"`
+	DstIP        string `json:"dstIp"`
+	Dport        int    `json:"dport"`
+	Flows        int    `json:"flows"`
+	Packets      int64  `json:"packets"`
+	OrigPackets  int64  `json:"origPackets"`
+	ReplyPackets int64  `json:"replyPackets"`
+	Bytes        int64  `json:"bytes"`
+	State        string `json:"state"`
+	Stalled      bool   `json:"stalled,omitempty"`
+	Profile      string `json:"profile"` // main | stubborn | excluded | other
 }
 
 type trafficResp struct {
@@ -383,7 +386,8 @@ func getTraffic(webOnly bool) (trafficResp, error) {
 		state := ""
 		srcIP, dstIP := "", ""
 		dport := 0
-		var pkts, bytes int64
+		var pkts, origPkts, replyPkts, bytes int64
+		pktSeen := 0
 		for _, tok := range fields[4:] {
 			switch {
 			case strings.HasPrefix(tok, "src="):
@@ -401,6 +405,12 @@ func getTraffic(webOnly bool) (trafficResp, error) {
 			case strings.HasPrefix(tok, "packets="):
 				v, _ := strconv.ParseInt(tok[8:], 10, 64)
 				pkts += v
+				if pktSeen == 0 {
+					origPkts = v
+				} else if pktSeen == 1 {
+					replyPkts = v
+				}
+				pktSeen++
 			case strings.HasPrefix(tok, "bytes="):
 				v, _ := strconv.ParseInt(tok[6:], 10, 64)
 				bytes += v
@@ -457,6 +467,8 @@ func getTraffic(webOnly bool) (trafficResp, error) {
 		}
 		r.Flows++
 		r.Packets += pkts
+		r.OrigPackets += origPkts
+		r.ReplyPackets += replyPkts
 		r.Bytes += bytes
 		if state == "ESTABLISHED" {
 			r.State = state
@@ -473,6 +485,9 @@ func getTraffic(webOnly bool) (trafficResp, error) {
 
 	rows := make([]trafficRow, 0, len(rowsMap))
 	for _, r := range rowsMap {
+		if r.Proto == "TCP" && r.ReplyPackets == 0 && ((r.State == "SYN_SENT" && r.OrigPackets >= 2) || r.OrigPackets >= 3) {
+			r.Stalled = true
+		}
 		rows = append(rows, *r)
 	}
 	sort.Slice(rows, func(i, j int) bool {

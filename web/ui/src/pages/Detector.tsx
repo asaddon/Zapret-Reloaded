@@ -111,6 +111,15 @@ export default function Detector() {
   const [addingStub, setAddingStub] = useState(false)
 
   useEffect(() => {
+    const prefill = sessionStorage.getItem('zr-diagnose-domain')
+    if (prefill) {
+      sessionStorage.removeItem('zr-diagnose-domain')
+      runDiagnose(prefill)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
     if (domInit.current || !det.data) return
     domInit.current = true
     setDomains(det.data.domains || SAMPLE)

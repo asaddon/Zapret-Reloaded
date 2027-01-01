@@ -252,8 +252,11 @@ export interface TrafficRow {
   dport: number
   flows: number
   packets: number
+  origPackets?: number
+  replyPackets?: number
   bytes: number
   state: string
+  stalled?: boolean
   profile: 'main' | 'stubborn' | 'excluded' | 'other'
 }
 

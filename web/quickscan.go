@@ -357,12 +357,15 @@ func probeDomains(ctx context.Context, domains []string, marked bool, tlsMode st
 			return sockErr
 		}
 	}
-	var tlsCfg *tls.Config
+	tlsCfg := &tls.Config{
+		CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384},
+	}
 	switch tlsMode {
 	case "1.2":
-		tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12}
+		tlsCfg.MinVersion = tls.VersionTLS12
+		tlsCfg.MaxVersion = tls.VersionTLS12
 	case "1.3":
-		tlsCfg = &tls.Config{MinVersion: tls.VersionTLS13}
+		tlsCfg.MinVersion = tls.VersionTLS13
 	}
 	tr := &http.Transport{
 		DisableKeepAlives: true,
