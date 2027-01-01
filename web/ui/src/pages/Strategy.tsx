@@ -14,6 +14,7 @@ import ExpandLessIcon from '@mui/icons-material/ExpandLessRounded'
 import PlayIcon from '@mui/icons-material/PlayArrowRounded'
 import CodeIcon from '@mui/icons-material/CodeRounded'
 import AddIcon from '@mui/icons-material/AddCircleOutlineRounded'
+import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, Candidate, describeStrategy, explainStrategy, Preset, PresetResult, ProbeResult, QuickScanState, ScanState, SiteResult, Status } from '../api'
 import { LogBox, Mono, toast } from '../components'
@@ -337,6 +338,8 @@ export default function Strategy() {
   const [custom, setCustom] = useState('')
   const [customTry, setCustomTry] = useState<PresetResult | null>(null)
   const [confirmDeep, setConfirmDeep] = useState(false)
+  const [confirmClearDeep, setConfirmClearDeep] = useState(false)
+  const [clearingDeep, setClearingDeep] = useState(false)
   const [showDeepLog, setShowDeepLog] = useState(false)
 
   useEffect(() => {
@@ -654,6 +657,23 @@ export default function Strategy() {
     setTimeout(() => qc.invalidateQueries({ queryKey: ['deepbench'] }), 800)
   }
 
+  const clearDeepResults = async () => {
+    setConfirmClearDeep(false)
+    setClearingDeep(true)
+    try {
+      await api('/scan/results', 'DELETE')
+      setTryCache((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith('deep-'))))
+      setOpenDetails((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith('deep-'))))
+      qc.invalidateQueries({ queryKey: ['scan'] })
+      qc.invalidateQueries({ queryKey: ['deepbench'] })
+      toast('Deep Scan results cleared')
+    } catch (e: any) {
+      toast(e.message, 'error')
+    } finally {
+      setClearingDeep(false)
+    }
+  }
+
   const toggleDetails = (key: string) => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))
 
   const progressPct = q?.total ? Math.min(100, Math.round((q.step / q.total) * 100)) : 0
@@ -671,6 +691,7 @@ export default function Strategy() {
     : ds?.candidates?.length
       ? `Deep Scan (${ds.candidates.length})`
       : 'Deep Scan'
+  const hasDeepResults = !!(ds?.candidates?.length || db?.results?.length || db?.finished)
 
   return (
     <Stack spacing={2.5}>
@@ -1011,6 +1032,18 @@ export default function Strategy() {
                         Benchmark all (no disruption)
                       </Button>
                     ))}
+                    {hasDeepResults && !db?.running && (
+                      <Button
+                        variant="outlined"
+                        color="inherit"
+                        startIcon={<DeleteIcon />}
+                        onClick={() => setConfirmClearDeep(true)}
+                        disabled={scanBusy || clearingDeep}
+                        sx={{ ml: { sm: 'auto' } }}
+                      >
+                        Clear all
+                      </Button>
+                    )}
                   </Stack>
 
                   {db?.running && (
@@ -1051,12 +1084,11 @@ export default function Strategy() {
                         const isCurrent = c.strategy === current
                         const isCurrentStubborn = !!stubbornStrat && c.strategy.trim() === stubbornStrat.trim()
                         const isBest = key === bestDeepKey
-                        const covText = c.coverage.length ? ` · ${c.coverage.join(', ')}` : ''
                         return (
                           <StrategyRow
                             key={key}
                             title={describeStrategy(c.strategy)}
-                            subtitle={`${explainStrategy(c.strategy)}${covText}`}
+                            subtitle={explainStrategy(c.strategy)}
                             strategy={c.strategy}
                             liveRes={liveRes}
                             baseCdnAvg={deepBaseCdnAvg}
@@ -1197,6 +1229,23 @@ export default function Strategy() {
           <Button onClick={() => setConfirmDeep(false)}>Cancel</Button>
           <Button variant="contained" color="warning" onClick={startDeepScan}>
             Start Deep Scan
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Clear deep scan confirmation */}
+      <Dialog open={confirmClearDeep} onClose={() => setConfirmClearDeep(false)}>
+        <DialogTitle>Clear Deep Scan results?</DialogTitle>
+        <DialogContent>
+          <Typography>
+            This removes all saved Deep Scan candidates and benchmark timings so you can start a clean scan.
+            Your active strategy won't be changed.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmClearDeep(false)}>Cancel</Button>
+          <Button variant="contained" color="error" onClick={clearDeepResults}>
+            Clear all
           </Button>
         </DialogActions>
       </Dialog>

@@ -93,6 +93,7 @@ func serve() error {
 	mux.HandleFunc("GET /api/scan", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, getScan()) }))
 	mux.HandleFunc("POST /api/scan", s.auth(s.postScan))
 	mux.HandleFunc("DELETE /api/scan", s.auth(s.deleteScan))
+	mux.HandleFunc("DELETE /api/scan/results", s.auth(s.clearScanResults))
 	mux.HandleFunc("GET /api/scan/benchmark", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.qs.BenchState()) }))
 	mux.HandleFunc("POST /api/scan/benchmark", s.auth(s.postDeepBench))
 	mux.HandleFunc("DELETE /api/scan/benchmark", s.auth(s.deleteDeepBench))
@@ -821,7 +822,7 @@ func (s *server) postScan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.qs.ClearBench()
+	_ = s.qs.ClearBench()
 	writeJSON(w, getScan())
 }
 
@@ -858,6 +859,23 @@ func (s *server) deleteScan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *server) clearScanResults(w http.ResponseWriter, r *http.Request) {
+	if _, ok := runningPid(bcPidFile()); ok {
+		writeErr(w, http.StatusConflict, "a deep scan is currently running")
+		return
+	}
+	if err := s.qs.ClearBench(); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err := clearScanResults(); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	appendServiceLog("scan", "cleared deep scan results")
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

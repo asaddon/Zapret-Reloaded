@@ -462,6 +462,18 @@ func cancelScan() error {
 	return syscall.Kill(pid, syscall.SIGTERM)
 }
 
+func clearScanResults() error {
+	if _, ok := runningPid(bcPidFile()); ok {
+		return fmt.Errorf("a deep scan is currently running")
+	}
+	for _, f := range []string{bcSummary(), bcStatus(), bcLog()} {
+		if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 var (
 	reCov  = regexp.MustCompile(`^([0-9]+)/([0-9]+) `)
 	reTest = regexp.MustCompile(`curl_test_([a-z0-9_]+)`)

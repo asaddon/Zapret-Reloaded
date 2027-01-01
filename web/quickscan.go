@@ -717,15 +717,16 @@ func (q *quickScanMgr) BenchState() quickScanState {
 	return cloneState(q.bench)
 }
 
-func (q *quickScanMgr) ClearBench() {
+func (q *quickScanMgr) ClearBench() error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.loadBenchLocked()
 	if q.bench.Running {
-		return
+		return fmt.Errorf("a benchmark is currently running")
 	}
 	q.bench = quickScanState{}
 	_ = os.Remove(deepBenchPath())
+	return nil
 }
 
 func parseDomainsInput(raw string) ([]string, error) {
