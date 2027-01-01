@@ -20,6 +20,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeftRounded'
 import ChevronRightIcon from '@mui/icons-material/ChevronRightRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, Status } from './api'
+import { Tip } from './components'
 import Login from './Login'
 import Dashboard from './pages/Dashboard'
 import Strategy from './pages/Strategy'
@@ -229,7 +230,9 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
                 />
               )}
               {showStubbornBadge && (
-                <Chip size="small" label={stubbornCount} color="info" variant="outlined" sx={{ height: 20, fontSize: 11 }} />
+                <Tip title={`${stubbornCount} stubborn ${stubbornCount === 1 ? 'site' : 'sites'} using multi-profile`} placement="right">
+                  <Chip size="small" label={stubbornCount} color="info" variant="outlined" sx={{ height: 20, fontSize: 11 }} />
+                </Tip>
               )}
             </ListItemButton>
           )
@@ -381,12 +384,12 @@ export default function App({ mode, toggleMode }: { mode: string; toggleMode: ()
                 }
               />
             )}
-            <Tooltip title={isDark ? 'Light mode' : 'Dark mode'}>
+            <Tooltip arrow enterTouchDelay={0} leaveTouchDelay={4000} title={isDark ? 'Light mode' : 'Dark mode'}>
               <IconButton onClick={toggleMode} size="small">
                 {isDark ? <LightIcon /> : <DarkIcon />}
               </IconButton>
             </Tooltip>
-            <Tooltip title={`Log out ${me.data.user}`}>
+            <Tooltip arrow enterTouchDelay={0} leaveTouchDelay={4000} title={`Log out ${me.data.user}`}>
               <IconButton onClick={logout} size="small">
                 <LogoutIcon />
               </IconButton>

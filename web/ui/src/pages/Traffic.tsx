@@ -11,7 +11,7 @@ import AddIcon from '@mui/icons-material/AddRounded'
 import SearchIcon from '@mui/icons-material/SearchRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmtBytes, SiteDetectResult, TrafficResp } from '../api'
-import { toast } from '../components'
+import { HelpTip, Tip, toast } from '../components'
 
 type ProfileFilter = 'all' | 'main' | 'stubborn' | 'excluded' | 'direct'
 type SortBy = 'bytes' | 'flows' | 'domain'
@@ -241,20 +241,32 @@ export default function Traffic() {
             value={webOnly ? 'web' : 'all'}
             onChange={(_, v) => v && setWebOnly(v === 'web')}
           >
-            <ToggleButton value="web">Web (80/443)</ToggleButton>
-            <ToggleButton value="all">All</ToggleButton>
+            <ToggleButton value="web">
+              <Tip title="Show only HTTP/HTTPS traffic (ports 80 and 443) that Zapret-Reloaded handles.">
+                <span>Web (80/443)</span>
+              </Tip>
+            </ToggleButton>
+            <ToggleButton value="all">
+              <Tip title="Show all active router connections across every TCP/UDP port.">
+                <span>All</span>
+              </Tip>
+            </ToggleButton>
           </ToggleButtonGroup>
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={live ? <PauseIcon /> : <PlayIcon />}
-            onClick={() => setLive((v) => !v)}
-          >
-            {live ? 'Live' : 'Paused'}
-          </Button>
-          <Button size="small" startIcon={<RefreshIcon />} onClick={() => traffic.refetch()}>
-            Refresh
-          </Button>
+          <Tip title={live ? 'Auto-refreshing every 3 seconds — click to pause.' : 'Paused — click to resume live updates.'}>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={live ? <PauseIcon /> : <PlayIcon />}
+              onClick={() => setLive((v) => !v)}
+            >
+              {live ? 'Live' : 'Paused'}
+            </Button>
+          </Tip>
+          <Tip title="Reload active connections right now.">
+            <Button size="small" startIcon={<RefreshIcon />} onClick={() => traffic.refetch()}>
+              Refresh
+            </Button>
+          </Tip>
         </Stack>
 
         {/* Filter & Sort bar */}
@@ -274,51 +286,58 @@ export default function Traffic() {
         >
           {(
             [
-              { key: 'all', label: `All (${counts.all})`, color: 'default' as const },
-              { key: 'main', label: `Main (${counts.main})`, color: 'primary' as const },
-              { key: 'stubborn', label: `Stubborn (${counts.stubborn})`, color: 'info' as const },
-              { key: 'excluded', label: `Excluded (${counts.excluded})`, color: 'warning' as const },
-              { key: 'direct', label: `Direct (${counts.direct})`, color: 'default' as const },
+              { key: 'all', label: `All (${counts.all})`, color: 'default' as const, tip: 'Show all connection groups.' },
+              { key: 'main', label: `Main (${counts.main})`, color: 'primary' as const, tip: 'Traffic using your main Zapret-Reloaded strategy.' },
+              { key: 'stubborn', label: `Stubborn (${counts.stubborn})`, color: 'info' as const, tip: 'Traffic routed through your Stubborn sites multi-profile strategy.' },
+              { key: 'excluded', label: `Excluded (${counts.excluded})`, color: 'warning' as const, tip: 'Traffic skipped because the domain is in your Excluded sites list.' },
+              { key: 'direct', label: `Direct (${counts.direct})`, color: 'default' as const, tip: 'Connections bypassing Zapret-Reloaded (non-web ports or untouched in Autohostlist mode).' },
             ] as const
           ).map((pf) => (
-            <Chip
-              key={pf.key}
-              size="small"
-              clickable
-              color={profileFilter === pf.key ? pf.color : 'default'}
-              variant={profileFilter === pf.key ? 'filled' : 'outlined'}
-              label={pf.label}
-              onClick={() => setProfileFilter(pf.key)}
-            />
+            <Tip key={pf.key} title={pf.tip}>
+              <Chip
+                size="small"
+                clickable
+                color={profileFilter === pf.key ? pf.color : 'default'}
+                variant={profileFilter === pf.key ? 'filled' : 'outlined'}
+                label={pf.label}
+                onClick={() => setProfileFilter(pf.key)}
+              />
+            </Tip>
           ))}
 
           <Box sx={{ width: '1px', height: 18, bgcolor: 'divider', mx: 0.5, display: { xs: 'none', sm: 'block' } }} />
 
-          <Chip
-            size="small"
-            clickable
-            color={domainsOnly ? 'primary' : 'default'}
-            variant={domainsOnly ? 'filled' : 'outlined'}
-            label="Domains only"
-            onClick={() => setDomainsOnly((v) => !v)}
-          />
-          <Chip
-            size="small"
-            clickable
-            color={stalledOnly || counts.stalled > 0 ? 'warning' : 'default'}
-            variant={stalledOnly ? 'filled' : 'outlined'}
-            label={`Stalled (${counts.stalled})`}
-            onClick={() => setStalledOnly((v) => !v)}
-          />
-          {(counts.issues > 0 || issuesOnly) && (
+          <Tip title="Hide raw IP-only rows and show only connections with a detected domain name.">
             <Chip
               size="small"
               clickable
-              color="error"
-              variant={issuesOnly ? 'filled' : 'outlined'}
-              label={`Issues (${counts.issues})`}
-              onClick={() => setIssuesOnly((v) => !v)}
+              color={domainsOnly ? 'primary' : 'default'}
+              variant={domainsOnly ? 'filled' : 'outlined'}
+              label="Domains only"
+              onClick={() => setDomainsOnly((v) => !v)}
             />
+          </Tip>
+          <Tip title="Connections sending outgoing packets with zero server replies (often blocked or throttled).">
+            <Chip
+              size="small"
+              clickable
+              color={stalledOnly || counts.stalled > 0 ? 'warning' : 'default'}
+              variant={stalledOnly ? 'filled' : 'outlined'}
+              label={`Stalled (${counts.stalled})`}
+              onClick={() => setStalledOnly((v) => !v)}
+            />
+          </Tip>
+          {(counts.issues > 0 || issuesOnly) && (
+            <Tip title="Domains you checked inline that came back blocked, broken by Zapret, or fake DNS.">
+              <Chip
+                size="small"
+                clickable
+                color="error"
+                variant={issuesOnly ? 'filled' : 'outlined'}
+                label={`Issues (${counts.issues})`}
+                onClick={() => setIssuesOnly((v) => !v)}
+              />
+            </Tip>
           )}
 
           <Box sx={{ flex: 1 }} />
@@ -349,9 +368,18 @@ export default function Traffic() {
               <TableRow>
                 <TableCell>Device</TableCell>
                 <TableCell>Domain / Destination</TableCell>
-                <TableCell>Proto</TableCell>
-                <TableCell>Profile</TableCell>
-                <TableCell align="right">Bytes</TableCell>
+                <TableCell>
+                  Proto
+                  <HelpTip title="Network protocol used (TCP or UDP)." />
+                </TableCell>
+                <TableCell>
+                  Profile
+                  <HelpTip title="Which Zapret-Reloaded rule handles this connection: Main, Stubborn, Excluded, or Direct." />
+                </TableCell>
+                <TableCell align="right">
+                  Bytes
+                  <HelpTip title="Total bytes transferred across grouped connections (hover a cell for packet counts)." />
+                </TableCell>
                 <TableCell align="right">Actions</TableCell>
               </TableRow>
             </TableHead>
@@ -420,35 +448,47 @@ export default function Traffic() {
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                       {r.domain && (
                         <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
-                          <Button
-                            size="small"
-                            startIcon={<SearchIcon />}
-                            disabled={!!checkingDomain}
-                            onClick={() => checkDomain(r.domain)}
-                          >
-                            {checkingDomain === r.domain ? 'Checking…' : 'Check'}
-                          </Button>
+                          <Tip title="Tests this domain Direct vs Through Zapret-Reloaded inline.">
+                            <Box component="span" sx={{ display: 'inline-flex' }}>
+                              <Button
+                                size="small"
+                                startIcon={<SearchIcon />}
+                                disabled={!!checkingDomain}
+                                onClick={() => checkDomain(r.domain)}
+                              >
+                                {checkingDomain === r.domain ? 'Checking…' : 'Check'}
+                              </Button>
+                            </Box>
+                          </Tip>
                           {r.profile !== 'stubborn' && (
-                            <Button
-                              size="small"
-                              variant={res?.outcome === 'blocked' ? 'contained' : 'text'}
-                              startIcon={<AddIcon />}
-                              disabled={!!adding}
-                              onClick={() => addToList(r.domain, 'stubborn')}
-                            >
-                              Stubborn
-                            </Button>
+                            <Tip title="Add to Stubborn sites (uses the stronger window-shrink strategy).">
+                              <Box component="span" sx={{ display: 'inline-flex' }}>
+                                <Button
+                                  size="small"
+                                  variant={res?.outcome === 'blocked' ? 'contained' : 'text'}
+                                  startIcon={<AddIcon />}
+                                  disabled={!!adding}
+                                  onClick={() => addToList(r.domain, 'stubborn')}
+                                >
+                                  Stubborn
+                                </Button>
+                              </Box>
+                            </Tip>
                           )}
                           {r.profile !== 'excluded' && (
-                            <Button
-                              size="small"
-                              color={res?.outcome === 'broken' ? 'warning' : 'inherit'}
-                              variant={res?.outcome === 'broken' ? 'outlined' : 'text'}
-                              disabled={!!adding}
-                              onClick={() => addToList(r.domain, 'exclude')}
-                            >
-                              Exclude
-                            </Button>
+                            <Tip title="Add to Excluded sites (Zapret-Reloaded will leave this domain untouched).">
+                              <Box component="span" sx={{ display: 'inline-flex' }}>
+                                <Button
+                                  size="small"
+                                  color={res?.outcome === 'broken' ? 'warning' : 'inherit'}
+                                  variant={res?.outcome === 'broken' ? 'outlined' : 'text'}
+                                  disabled={!!adding}
+                                  onClick={() => addToList(r.domain, 'exclude')}
+                                >
+                                  Exclude
+                                </Button>
+                              </Box>
+                            </Tip>
                           )}
                         </Stack>
                       )}

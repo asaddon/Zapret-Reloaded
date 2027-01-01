@@ -1,5 +1,40 @@
 import { useSyncExternalStore } from 'react'
-import { Alert, Box, Card, CardContent, Chip, Snackbar, Stack, Typography } from '@mui/material'
+import { Alert, Box, Card, CardContent, Chip, Snackbar, Stack, Tooltip, Typography } from '@mui/material'
+import InfoIcon from '@mui/icons-material/InfoOutlined'
+
+export function Tip({
+  title,
+  children,
+  placement,
+}: {
+  title: React.ReactNode
+  children: React.ReactElement
+  placement?: 'top' | 'bottom' | 'left' | 'right' | 'bottom-start' | 'top-start'
+}) {
+  if (!title) return children
+  return (
+    <Tooltip arrow enterTouchDelay={0} leaveTouchDelay={4000} placement={placement} title={title}>
+      {children}
+    </Tooltip>
+  )
+}
+
+export function HelpTip({ title }: { title: React.ReactNode }) {
+  return (
+    <Tip title={title}>
+      <InfoIcon
+        sx={{
+          fontSize: 15,
+          color: 'text.disabled',
+          cursor: 'help',
+          verticalAlign: 'middle',
+          ml: 0.5,
+          '&:hover': { color: 'text.secondary' },
+        }}
+      />
+    </Tip>
+  )
+}
 
 // ---- tiny global toast ----
 type Toast = { id: number; msg: string; sev: 'success' | 'error' | 'info' | 'warning' } | null

@@ -8,24 +8,24 @@ import CheckIcon from '@mui/icons-material/CheckCircleRounded'
 import ErrorIcon from '@mui/icons-material/ErrorRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, WatchdogConfig, WatchdogState } from '../api'
-import { Section, toast } from '../components'
+import { HelpTip, Section, Tip, toast } from '../components'
 
-function statusMeta(st: string): { label: string; color: 'success' | 'warning' | 'error' | 'info' | 'default' } {
+function statusMeta(st: string): { label: string; color: 'success' | 'warning' | 'error' | 'info' | 'default'; tip: string } {
   switch (st) {
     case 'healthy':
-      return { label: 'Healthy', color: 'success' }
+      return { label: 'Healthy', color: 'success', tip: 'All watched sites passed the last scheduled check.' }
     case 'degraded':
-      return { label: 'Degraded', color: 'warning' }
+      return { label: 'Degraded', color: 'warning', tip: 'One or more watched sites failed; counting toward auto-heal threshold.' }
     case 'healing':
-      return { label: 'Healing…', color: 'info' }
+      return { label: 'Healing…', color: 'info', tip: 'Testing replacement strategies in isolation without interrupting traffic.' }
     case 'cooldown':
-      return { label: 'Cooldown', color: 'warning' }
+      return { label: 'Cooldown', color: 'warning', tip: 'Paused briefly after a recent heal attempt before checking again.' }
     case 'gave_up':
-      return { label: 'Gave up', color: 'error' }
+      return { label: 'Gave up', color: 'error', tip: 'Auto-heal tried and could not find a working replacement. Check Strategy manually.' }
     case 'idle':
-      return { label: 'Waiting', color: 'info' }
+      return { label: 'Waiting', color: 'info', tip: 'Enabled and waiting for the next scheduled check.' }
     default:
-      return { label: 'Disabled', color: 'default' }
+      return { label: 'Disabled', color: 'default', tip: 'Watchdog is turned off. Enable it below to monitor sites automatically.' }
   }
 }
 
@@ -82,10 +82,14 @@ export default function Watchdog() {
         subtitle={s.lastReason || 'Monitors watched sites on a schedule and optionally auto-heals with rollback.'}
         action={
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-            <Chip color={meta.color} label={meta.label} />
-            <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={checkNow}>
-              Check now
-            </Button>
+            <Tip title={meta.tip}>
+              <Chip color={meta.color} label={meta.label} />
+            </Tip>
+            <Tip title="Run a check of all watched sites right now without waiting for the timer.">
+              <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={checkNow}>
+                Check now
+              </Button>
+            </Tip>
           </Stack>
         }
       >
@@ -105,14 +109,15 @@ export default function Watchdog() {
           {!!domains.length && (
             <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', gap: 0.75 }} useFlexGap>
               {domains.map((r) => (
-                <Chip
-                  key={r.domain}
-                  size="small"
-                  variant="outlined"
-                  icon={r.ok ? <CheckIcon /> : <ErrorIcon />}
-                  color={r.ok ? 'success' : 'error'}
-                  label={r.ok ? `${r.domain} · ${r.ms}ms` : `${r.domain} · ${r.error || 'failed'}`}
-                />
+                <Tip key={r.domain} title={r.ok ? `HTTP ${r.code} in ${r.ms} ms` : r.error || 'failed'}>
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    icon={r.ok ? <CheckIcon /> : <ErrorIcon />}
+                    color={r.ok ? 'success' : 'error'}
+                    label={r.ok ? `${r.domain} · ${r.ms}ms` : `${r.domain} · ${r.error || 'failed'}`}
+                  />
+                </Tip>
               ))}
             </Stack>
           )}
@@ -125,7 +130,12 @@ export default function Watchdog() {
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
               <FormControlLabel
                 control={<Switch checked={cfg.enabled} onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })} />}
-                label="Enable Watchdog"
+                label={
+                  <span>
+                    Enable Watchdog
+                    <HelpTip title="Periodically tests the watched sites below through Zapret-Reloaded and records results in History." />
+                  </span>
+                }
               />
               <FormControlLabel
                 control={
@@ -135,12 +145,22 @@ export default function Watchdog() {
                     disabled={!cfg.enabled}
                   />
                 }
-                label="Auto-heal on repeated failures"
+                label={
+                  <span>
+                    Auto-heal on repeated failures
+                    <HelpTip title="If watched sites fail repeatedly, searches for a 2× confirmed replacement that doesn't break normal CDNs — and rolls back if live checks fail." />
+                  </span>
+                }
               />
             </Stack>
 
             <TextField
-              label="Watched sites (space separated)"
+              label={
+                <span>
+                  Watched sites (space separated)
+                  <HelpTip title="Full URLs or bare domains (max 10). Pick sites that are normally blocked by your ISP." />
+                </span>
+              }
               value={cfg.domains}
               onChange={(e) => setCfg({ ...cfg, domains: e.target.value })}
               size="small"
@@ -150,7 +170,12 @@ export default function Watchdog() {
             <Grid container spacing={2}>
               <Grid size={{ xs: 12, sm: 4 }}>
                 <TextField
-                  label="Check interval (min)"
+                  label={
+                    <span>
+                      Check interval (min)
+                      <HelpTip title="Minutes between scheduled checks while Watchdog is running." />
+                    </span>
+                  }
                   type="number"
                   size="small"
                   fullWidth
@@ -160,7 +185,12 @@ export default function Watchdog() {
               </Grid>
               <Grid size={{ xs: 12, sm: 4 }}>
                 <TextField
-                  label="Retries before heal"
+                  label={
+                    <span>
+                      Retries before heal
+                      <HelpTip title="Consecutive failed checks required before auto-heal runs (avoids reacting to a brief hiccup)." />
+                    </span>
+                  }
                   type="number"
                   size="small"
                   fullWidth
@@ -170,7 +200,12 @@ export default function Watchdog() {
               </Grid>
               <Grid size={{ xs: 12, sm: 4 }}>
                 <TextField
-                  label="Cooldown (min)"
+                  label={
+                    <span>
+                      Cooldown (min)
+                      <HelpTip title="Wait time after an auto-heal attempt before trying another strategy switch." />
+                    </span>
+                  }
                   type="number"
                   size="small"
                   fullWidth

@@ -17,7 +17,7 @@ import AddIcon from '@mui/icons-material/AddCircleOutlineRounded'
 import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, Candidate, describeStrategy, explainStrategy, Preset, PresetResult, ProbeResult, QuickScanState, ScanState, SiteResult, Status } from '../api'
-import { LogBox, Mono, toast } from '../components'
+import { HelpTip, LogBox, Mono, Tip, toast } from '../components'
 
 const SAMPLE_SITES = 'pornhub.com xvideos.com xnxx.com paradisehill.cc'
 
@@ -178,17 +178,35 @@ function StrategyRow({
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 0.25 }} useFlexGap>
             <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
-            {isBest && <Chip size="small" color="success" label="Best" />}
-            {isCurrent && <Chip size="small" color="primary" label="Active" />}
-            {isCurrentStubborn && showStubbornAction && <Chip size="small" color="info" label="Active (Stubborn)" />}
-            {showStubbornBadge && isStubborn && <Chip size="small" variant="outlined" label="Stubborn" />}
+            {isBest && (
+              <Tip title="Top-ranked strategy from the latest scan (fastest safe match).">
+                <Chip size="small" color="success" label="Best" />
+              </Tip>
+            )}
+            {isCurrent && (
+              <Tip title="Currently active as your main strategy for all web traffic.">
+                <Chip size="small" color="primary" label="Active" />
+              </Tip>
+            )}
+            {isCurrentStubborn && showStubbornAction && (
+              <Tip title="Currently active for your Stubborn sites list.">
+                <Chip size="small" color="info" label="Active (Stubborn)" />
+              </Tip>
+            )}
+            {showStubbornBadge && isStubborn && (
+              <Tip title="Stronger preset meant for stubborn sites (window shrink or SNI tricks).">
+                <Chip size="small" variant="outlined" label="Stubborn" />
+              </Tip>
+            )}
             {liveRes && !liveRes.error && (
-              <Chip
-                size="small"
-                variant="outlined"
-                color={liveRes.passed === liveRes.total ? 'success' : liveRes.passed > 0 ? 'warning' : 'default'}
-                label={liveRes.passed > 0 ? `${liveRes.passed}/${liveRes.total} · ${liveRes.avgMs} ms` : `0/${liveRes.total}`}
-              />
+              <Tip title="Sites reached out of total tested, and average response time across working sites.">
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  color={liveRes.passed === liveRes.total ? 'success' : liveRes.passed > 0 ? 'warning' : 'default'}
+                  label={liveRes.passed > 0 ? `${liveRes.passed}/${liveRes.total} · ${liveRes.avgMs} ms` : `0/${liveRes.total}`}
+                />
+              </Tip>
             )}
             <CdnBadge res={liveRes} baseCdnAvg={baseCdnAvg} />
           </Stack>
@@ -198,26 +216,32 @@ function StrategyRow({
         </Box>
 
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0, flexWrap: 'wrap' }} useFlexGap>
-          <Button
-            size="small"
-            color="inherit"
-            endIcon={detailsOpen ? <ExpandLessIcon /> : <ExpandMoreIcon />}
-            onClick={onToggleDetails}
-          >
-            Details
-          </Button>
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<PlayIcon />}
-            disabled={disableTest}
-            onClick={onTest}
-          >
-            {isTrying ? 'Testing…' : 'Test'}
-          </Button>
+          <Tip title="Show per-site timings, CDN results, and raw engine flags.">
+            <Button
+              size="small"
+              color="inherit"
+              endIcon={detailsOpen ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+              onClick={onToggleDetails}
+            >
+              Details
+            </Button>
+          </Tip>
+          <Tip title="Test just this strategy against the sites above without interrupting your running bypass.">
+            <Box component="span" sx={{ display: 'inline-flex' }}>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<PlayIcon />}
+                disabled={disableTest}
+                onClick={onTest}
+              >
+                {isTrying ? 'Testing…' : 'Test'}
+              </Button>
+            </Box>
+          </Tip>
           {showStubbornAction && (
-            <Tooltip title="Use for Stubborn sites (keeps Main strategy unchanged)">
-              <span>
+            <Tip title="Apply only for Stubborn sites (keeps your fast Main strategy unchanged).">
+              <Box component="span" sx={{ display: 'inline-flex' }}>
                 <Button
                   size="small"
                   color="info"
@@ -227,18 +251,22 @@ function StrategyRow({
                 >
                   {isApplyingStubborn ? 'Applying…' : isCurrentStubborn ? 'Stubborn ✓' : 'Stubborn'}
                 </Button>
-              </span>
-            </Tooltip>
+              </Box>
+            </Tip>
           )}
-          <Button
-            size="small"
-            variant={isBest && !isCurrent ? 'contained' : 'outlined'}
-            color={liveRes?.breaksNormal ? 'warning' : 'primary'}
-            disabled={disableApply}
-            onClick={onApply}
-          >
-            {isApplying ? 'Applying…' : isCurrent ? 'Active' : 'Apply'}
-          </Button>
+          <Tip title={isCurrent ? 'Already active as your main strategy.' : 'Activate as your main strategy and verify it against your test sites (with one-tap rollback).'}>
+            <Box component="span" sx={{ display: 'inline-flex' }}>
+              <Button
+                size="small"
+                variant={isBest && !isCurrent ? 'contained' : 'outlined'}
+                color={liveRes?.breaksNormal ? 'warning' : 'primary'}
+                disabled={disableApply}
+                onClick={onApply}
+              >
+                {isApplying ? 'Applying…' : isCurrent ? 'Active' : 'Apply'}
+              </Button>
+            </Box>
+          </Tip>
         </Stack>
       </Stack>
 
@@ -757,14 +785,16 @@ export default function Strategy() {
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>
                     {stubbornPreset ? stubbornPreset.name : stubbornStrat ? describeStrategy(stubbornStrat) : 'Window shrink'}
                   </Typography>
-                  <Chip
-                    size="small"
-                    color="info"
-                    variant="outlined"
-                    clickable
-                    label="Multi-profile"
-                    onClick={() => (window.location.hash = 'settings')}
-                  />
+                  <Tip title="Click to manage the Stubborn sites list and strategy in Settings.">
+                    <Chip
+                      size="small"
+                      color="info"
+                      variant="outlined"
+                      clickable
+                      label="Multi-profile"
+                      onClick={() => (window.location.hash = 'settings')}
+                    />
+                  </Tip>
                 </Stack>
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
                   {stubbornPreset ? stubbornPreset.description : explainStrategy(stubbornStrat)}
@@ -772,15 +802,17 @@ export default function Strategy() {
               </Box>
             )}
           </Box>
-          <Button
-            size="small"
-            color="inherit"
-            startIcon={<CodeIcon />}
-            onClick={() => setShowCurrentFlags((v) => !v)}
-            sx={{ flexShrink: 0 }}
-          >
-            {showCurrentFlags ? 'Hide flags' : 'Flags'}
-          </Button>
+          <Tip title="Show or hide the raw engine flags for your active strategy.">
+            <Button
+              size="small"
+              color="inherit"
+              startIcon={<CodeIcon />}
+              onClick={() => setShowCurrentFlags((v) => !v)}
+              sx={{ flexShrink: 0 }}
+            >
+              {showCurrentFlags ? 'Hide flags' : 'Flags'}
+            </Button>
+          </Tip>
         </Stack>
         <Collapse in={showCurrentFlags}>
           <Stack spacing={1.25} sx={{ mt: 1.5 }}>
@@ -819,23 +851,31 @@ export default function Strategy() {
             placeholder="pornhub.com https://example.com/..."
           />
           <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }} useFlexGap>
-            <Chip
-              size="small"
-              variant="outlined"
-              clickable
-              label="Fill sample"
-              onClick={() => setDomains(SAMPLE_SITES)}
-              disabled={inputDisabled}
-            />
+            <Tip title="Fills a default mix of commonly blocked test sites.">
+              <Box component="span" sx={{ display: 'inline-flex' }}>
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  clickable
+                  label="Fill sample"
+                  onClick={() => setDomains(SAMPLE_SITES)}
+                  disabled={inputDisabled}
+                />
+              </Box>
+            </Tip>
             {stubbornEntries.length > 0 && (
-              <Chip
-                size="small"
-                variant="outlined"
-                clickable
-                label={`Fill stubborn (${stubbornEntries.length})`}
-                onClick={fillStubborn}
-                disabled={inputDisabled}
-              />
+              <Tip title="Loads up to 10 domains from your Stubborn sites list.">
+                <Box component="span" sx={{ display: 'inline-flex' }}>
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    clickable
+                    label={`Fill stubborn (${stubbornEntries.length})`}
+                    onClick={fillStubborn}
+                    disabled={inputDisabled}
+                  />
+                </Box>
+              </Tip>
             )}
           </Stack>
         </Box>
@@ -845,9 +885,9 @@ export default function Strategy() {
           onChange={(_, v: SubTab) => setSubTab(v)}
           sx={{ px: 2.5, borderBottom: 1, borderColor: 'divider' }}
         >
-          <Tab value="quick" label="Quick Finder" sx={{ minHeight: 46 }} />
-          <Tab value="deep" label={deepLabel} sx={{ minHeight: 46 }} />
-          <Tab value="custom" label="Custom" sx={{ minHeight: 46 }} />
+          <Tab value="quick" label={<Tip title="Safely tests curated presets in seconds without interrupting your live bypass."><span>Quick Finder</span></Tip>} sx={{ minHeight: 46 }} />
+          <Tab value="deep" label={<Tip title="Exhaustive blockcheck2 scan for rare ISPs (pauses live bypass while running)."><span>{deepLabel}</span></Tip>} sx={{ minHeight: 46 }} />
+          <Tab value="custom" label={<Tip title="Paste and safely test custom Zapret-Reloaded flags."><span>Custom</span></Tip>} sx={{ minHeight: 46 }} />
         </Tabs>
 
         <Box sx={{ p: 2.5 }}>
@@ -869,28 +909,44 @@ export default function Strategy() {
                     setFilter(v)
                   }}
                 >
-                  <ToggleButton value="standard">Standard ({standardRows.length})</ToggleButton>
-                  <ToggleButton value="stubborn">
-                    Stubborn ({stubbornRows.length})
+                  <ToggleButton value="standard">
+                    <Tip title="Fast, everyday bypass presets suitable as your main strategy.">
+                      <span>Standard ({standardRows.length})</span>
+                    </Tip>
                   </ToggleButton>
-                  <ToggleButton value="all">All ({presetRows.length})</ToggleButton>
+                  <ToggleButton value="stubborn">
+                    <Tip title="Stronger window-shrink and overlap presets for hard-to-unblock sites.">
+                      <span>Stubborn ({stubbornRows.length})</span>
+                    </Tip>
+                  </ToggleButton>
+                  <ToggleButton value="all">
+                    <Tip title="Show both Standard and Stubborn presets together.">
+                      <span>All ({presetRows.length})</span>
+                    </Tip>
+                  </ToggleButton>
                 </ToggleButtonGroup>
 
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                  <Chip size="small" color="success" variant="outlined" label="Zero disruption" />
+                  <Tip title="Quick Scan runs in an isolated firewall queue so your devices stay online the whole time.">
+                    <Chip size="small" color="success" variant="outlined" label="Zero disruption" />
+                  </Tip>
                   {q?.running ? (
                     <Button variant="outlined" color="error" startIcon={<CancelIcon />} onClick={cancelQuickScan}>
                       Cancel
                     </Button>
                   ) : (
-                    <Button
-                      variant="contained"
-                      startIcon={<BoltIcon />}
-                      onClick={startQuickScan}
-                      disabled={!domains.trim() || scanBusy || !!ds?.running}
-                    >
-                      Quick Scan
-                    </Button>
+                    <Tip title="Tests presets in isolation and ranks them by sites unblocked, CDN safety, and speed.">
+                      <Box component="span" sx={{ display: 'inline-flex' }}>
+                        <Button
+                          variant="contained"
+                          startIcon={<BoltIcon />}
+                          onClick={startQuickScan}
+                          disabled={!domains.trim() || scanBusy || !!ds?.running}
+                        >
+                          Quick Scan
+                        </Button>
+                      </Box>
+                    </Tip>
                   )}
                 </Stack>
               </Stack>
@@ -903,8 +959,9 @@ export default function Strategy() {
                 useFlexGap
               >
                 <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
-                  <Typography variant="caption" color="text.secondary">
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'inline-flex', alignItems: 'center' }}>
                     Confirm
+                    <HelpTip title="How many back-to-back checks each preset must pass per site (2× or 3× filters out flaky matches)." />
                   </Typography>
                   <ToggleButtonGroup
                     size="small"
@@ -919,8 +976,9 @@ export default function Strategy() {
                   </ToggleButtonGroup>
                 </Stack>
                 <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
-                  <Typography variant="caption" color="text.secondary">
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'inline-flex', alignItems: 'center' }}>
                     TLS
+                    <HelpTip title="Auto lets the server pick TLS 1.2 or 1.3. Force 1.2 or 1.3 to test strict sites." />
                   </Typography>
                   <ToggleButtonGroup
                     size="small"
@@ -936,7 +994,12 @@ export default function Strategy() {
                 </Stack>
                 <FormControlLabel
                   control={<Switch size="small" checked={stopOnFirst} onChange={(e) => setStopOnFirst(e.target.checked)} disabled={!!q?.running} />}
-                  label={<Typography variant="caption" color="text.secondary">Stop on first match</Typography>}
+                  label={
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'inline-flex', alignItems: 'center' }}>
+                      Stop on first match
+                      <HelpTip title="Stops scanning as soon as one safe preset unblocks every site above — fastest when paired with saved winners." />
+                    </Typography>
+                  }
                 />
                 {!!winners.data?.length && (
                   <Tooltip
@@ -1104,40 +1167,51 @@ export default function Strategy() {
               ) : (
                 <Stack spacing={2}>
                   <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', gap: 1.5 }} useFlexGap>
-                    <Button
-                      variant="outlined"
-                      color="warning"
-                      startIcon={<SearchIcon />}
-                      onClick={() => setConfirmDeep(true)}
-                      disabled={!domains.trim() || scanBusy}
-                    >
-                      Start Deep Scan
-                    </Button>
+                    <Tip title="Starts an exhaustive blockcheck2 scan (pauses your bypass for ~15–20 min per site).">
+                      <Box component="span" sx={{ display: 'inline-flex' }}>
+                        <Button
+                          variant="outlined"
+                          color="warning"
+                          startIcon={<SearchIcon />}
+                          onClick={() => setConfirmDeep(true)}
+                          disabled={!domains.trim() || scanBusy}
+                        >
+                          Start Deep Scan
+                        </Button>
+                      </Box>
+                    </Tip>
                     {!!ds?.candidates?.length && (db?.running ? (
                       <Button variant="outlined" color="error" startIcon={<CancelIcon />} onClick={cancelDeepBench}>
                         Cancel benchmark
                       </Button>
                     ) : (
-                      <Button
-                        variant="contained"
-                        startIcon={<BoltIcon />}
-                        onClick={startDeepBench}
-                        disabled={scanBusy || (!domains.trim() && !ds?.domains)}
-                      >
-                        Benchmark all (no disruption)
-                      </Button>
+                      <Tip title="Safely measures speed and CDN safety for every Deep Scan candidate without interrupting traffic.">
+                        <Box component="span" sx={{ display: 'inline-flex' }}>
+                          <Button
+                            variant="contained"
+                            startIcon={<BoltIcon />}
+                            onClick={startDeepBench}
+                            disabled={scanBusy || (!domains.trim() && !ds?.domains)}
+                          >
+                            Benchmark all (no disruption)
+                          </Button>
+                        </Box>
+                      </Tip>
                     ))}
                     {hasDeepResults && !db?.running && (
-                      <Button
-                        variant="outlined"
-                        color="inherit"
-                        startIcon={<DeleteIcon />}
-                        onClick={() => setConfirmClearDeep(true)}
-                        disabled={scanBusy || clearingDeep}
-                        sx={{ ml: { sm: 'auto' } }}
-                      >
-                        Clear all
-                      </Button>
+                      <Tip title="Wipes saved Deep Scan candidates and benchmark timings for a fresh scan.">
+                        <Box component="span" sx={{ display: 'inline-flex', ml: { sm: 'auto' } }}>
+                          <Button
+                            variant="outlined"
+                            color="inherit"
+                            startIcon={<DeleteIcon />}
+                            onClick={() => setConfirmClearDeep(true)}
+                            disabled={scanBusy || clearingDeep}
+                          >
+                            Clear all
+                          </Button>
+                        </Box>
+                      </Tip>
                     )}
                   </Stack>
 
@@ -1234,29 +1308,41 @@ export default function Strategy() {
                 </Typography>
               )}
               <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap' }} useFlexGap>
-                <Button
-                  variant="outlined"
-                  startIcon={<PlayIcon />}
-                  disabled={!custom.trim() || scanBusy || !!ds?.running || !domains.trim()}
-                  onClick={() => tryOne('__custom__', custom.trim())}
-                >
-                  {tryingKey === '__custom__' ? 'Testing…' : 'Test (no disruption)'}
-                </Button>
-                <Button
-                  variant="outlined"
-                  color="info"
-                  disabled={!custom.trim() || !!applying || !!applyingStubborn || !!ds?.running}
-                  onClick={() => applyStubborn(custom.trim())}
-                >
-                  {applyingStubborn === custom.trim() ? 'Applying…' : 'Apply as Stubborn'}
-                </Button>
-                <Button
-                  variant="contained"
-                  disabled={!custom.trim() || !!applying || !!applyingStubborn || !!ds?.running}
-                  onClick={() => apply(custom.trim())}
-                >
-                  Apply
-                </Button>
+                <Tip title="Tests these flags in isolation against the sites above without interrupting traffic.">
+                  <Box component="span" sx={{ display: 'inline-flex' }}>
+                    <Button
+                      variant="outlined"
+                      startIcon={<PlayIcon />}
+                      disabled={!custom.trim() || scanBusy || !!ds?.running || !domains.trim()}
+                      onClick={() => tryOne('__custom__', custom.trim())}
+                    >
+                      {tryingKey === '__custom__' ? 'Testing…' : 'Test (no disruption)'}
+                    </Button>
+                  </Box>
+                </Tip>
+                <Tip title="Saves these flags only for your Stubborn sites list (Main strategy stays unchanged).">
+                  <Box component="span" sx={{ display: 'inline-flex' }}>
+                    <Button
+                      variant="outlined"
+                      color="info"
+                      disabled={!custom.trim() || !!applying || !!applyingStubborn || !!ds?.running}
+                      onClick={() => applyStubborn(custom.trim())}
+                    >
+                      {applyingStubborn === custom.trim() ? 'Applying…' : 'Apply as Stubborn'}
+                    </Button>
+                  </Box>
+                </Tip>
+                <Tip title="Applies these flags as your main strategy and verifies them against your test sites.">
+                  <Box component="span" sx={{ display: 'inline-flex' }}>
+                    <Button
+                      variant="contained"
+                      disabled={!custom.trim() || !!applying || !!applyingStubborn || !!ds?.running}
+                      onClick={() => apply(custom.trim())}
+                    >
+                      Apply
+                    </Button>
+                  </Box>
+                </Tip>
               </Stack>
 
               {customTry && (

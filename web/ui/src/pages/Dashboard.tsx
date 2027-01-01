@@ -8,7 +8,7 @@ import RestartIcon from '@mui/icons-material/RestartAltRounded'
 import CodeIcon from '@mui/icons-material/CodeRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, describeStrategy, explainStrategy, fmtBytes, fmtDuration, Preset, Status, WatchdogState } from '../api'
-import { Mono, Section, StateChip, toast } from '../components'
+import { HelpTip, Mono, Section, StateChip, Tip, toast } from '../components'
 
 function watchdogChipMeta(st?: string): { label: string; color: 'success' | 'warning' | 'error' | 'info' | 'default' } {
   switch (st) {
@@ -29,7 +29,7 @@ function watchdogChipMeta(st?: string): { label: string; color: 'success' | 'war
   }
 }
 
-function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
+function Stat({ label, value, hint, tip }: { label: string; value: React.ReactNode; hint?: string; tip?: string }) {
   return (
     <Card
       variant="outlined"
@@ -40,8 +40,9 @@ function Stat({ label, value, hint }: { label: string; value: React.ReactNode; h
       }}
     >
       <CardContent>
-        <Typography variant="overline" color="text.secondary">
+        <Typography variant="overline" color="text.secondary" sx={{ display: 'inline-flex', alignItems: 'center' }}>
           {label}
+          {tip && <HelpTip title={tip} />}
         </Typography>
         <Typography variant="h5" sx={{ fontWeight: 700, wordBreak: 'break-word', fontVariantNumeric: 'tabular-nums' }}>
           {value}
@@ -131,25 +132,47 @@ export default function Dashboard() {
         action={<StateChip on={s.running} />}
       >
         <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', gap: 1.5 }} useFlexGap>
-          <Button variant="contained" color="success" startIcon={<PlayIcon />} disabled={!!busy || s.running} onClick={() => act('start')}>
-            Start
-          </Button>
-          <Button variant="outlined" color="error" startIcon={<StopIcon />} disabled={!!busy || !s.running} onClick={() => act('stop')}>
-            Stop
-          </Button>
-          <Button variant="outlined" startIcon={<RestartIcon />} disabled={!!busy} onClick={() => act('restart')}>
-            Restart
-          </Button>
+          <Tip title="Starts the DPI bypass engine and adds router firewall rules.">
+            <Box component="span" sx={{ display: 'inline-flex' }}>
+              <Button variant="contained" color="success" startIcon={<PlayIcon />} disabled={!!busy || s.running} onClick={() => act('start')}>
+                Start
+              </Button>
+            </Box>
+          </Tip>
+          <Tip title="Stops the bypass and removes its firewall rules (blocked sites won't open until started again).">
+            <Box component="span" sx={{ display: 'inline-flex' }}>
+              <Button variant="outlined" color="error" startIcon={<StopIcon />} disabled={!!busy || !s.running} onClick={() => act('stop')}>
+                Stop
+              </Button>
+            </Box>
+          </Tip>
+          <Tip title="Reloads configuration, hostlists, and firewall rules cleanly.">
+            <Box component="span" sx={{ display: 'inline-flex' }}>
+              <Button variant="outlined" startIcon={<RestartIcon />} disabled={!!busy} onClick={() => act('restart')}>
+                Restart
+              </Button>
+            </Box>
+          </Tip>
         </Stack>
         {busy && <LinearProgress sx={{ mt: 2 }} />}
       </Section>
 
       <Grid container spacing={2}>
         <Grid size={{ xs: 6, md: 3 }}>
-          <Stat label="Uptime" value={s.running ? fmtDuration(s.uptimeSec) : '—'} hint={s.running ? `pid ${s.pid}` : undefined} />
+          <Stat
+            label="Uptime"
+            value={s.running ? fmtDuration(s.uptimeSec) : '—'}
+            hint={s.running ? `pid ${s.pid}` : undefined}
+            tip="How long the bypass engine has been running continuously."
+          />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
-          <Stat label="Memory" value={s.running ? fmtBytes(s.rssKB * 1024) : '—'} hint="daemon resident" />
+          <Stat
+            label="Memory"
+            value={s.running ? fmtBytes(s.rssKB * 1024) : '—'}
+            hint="daemon resident"
+            tip="RAM currently used by the Zapret-Reloaded engine process."
+          />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
           <Stat
@@ -162,6 +185,7 @@ export default function Dashboard() {
                   : `${fmtBytes(out.bytes)} processed`
                 : 'no rules'
             }
+            tip="Initial outgoing packets inspected per connection (only the first few packets are queued; bulk downloads stay fast)."
           />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
@@ -175,17 +199,19 @@ export default function Dashboard() {
                   : `${fmtBytes(inn.bytes)} processed`
                 : 'no rules'
             }
+            tip="Initial server reply packets inspected to detect stalls, redirects, or resets for Autohostlist and window sizing."
           />
         </Grid>
       </Grid>
 
       <Section title="Network">
         <Stack spacing={1}>
-          <Row k="WAN interface" v={s.wanIf || '?'} />
-          <Row k="NFQUEUE number" v={s.queue} />
-          <Row k="TCP ports" v={s.config.PORTS_TCP} />
+          <Row k="WAN interface" v={s.wanIf || '?'} tip="The router's internet uplink where bypass firewall rules attach (e.g. ppp0 for PPPoE)." />
+          <Row k="NFQUEUE number" v={s.queue} tip="Linux kernel packet queue ID used to pass selected packets to Zapret-Reloaded." />
+          <Row k="TCP ports" v={s.config.PORTS_TCP} tip="Web ports inspected by the engine (usually 80 for HTTP and 443 for HTTPS)." />
           <Row
             k="QUIC (UDP 443)"
+            tip="When blocked for LAN devices, browsers fall back from UDP HTTP/3 to TCP 443 so Zapret-Reloaded can unblock sites. Router VPNs are unaffected."
             v={
               s.blockQuic ? (
                 <Chip size="small" color="info" variant="outlined" label="Blocked (TCP fallback)" />
@@ -196,6 +222,7 @@ export default function Dashboard() {
           />
           <Row
             k="Mode"
+            tip="All traffic applies the main strategy to every web connection. Autohostlist only bypasses domains that fail and get learned automatically."
             v={
               s.autoHostlist ? (
                 <Chip
@@ -211,13 +238,15 @@ export default function Dashboard() {
               )
             }
           />
-          <Row k="Scope" v={s.scope ? `only ${s.scope} (test mode)` : 'whole network'} />
+          <Row k="Scope" v={s.scope ? `only ${s.scope} (test mode)` : 'whole network'} tip="Whether bypass applies to all devices or only a single test IP set in Settings." />
           <Row
             k="Autostart"
+            tip="Automatically starts Zapret-Reloaded when the router boots or reconnects WAN."
             v={<StateChip on={s.autostart} onLabel="Enabled" offLabel="Disabled" />}
           />
           <Row
             k="Watchdog"
+            tip="Background health checker that monitors watched sites and can auto-heal if your ISP changes DPI rules."
             v={
               <Chip
                 size="small"
@@ -236,9 +265,11 @@ export default function Dashboard() {
         title="Active strategy"
         subtitle={activePreset ? activePreset.description : explainStrategy(s.strategy)}
         action={
-          <Button size="small" startIcon={<CodeIcon />} onClick={() => setShowFlags((v) => !v)}>
-            {showFlags ? 'Hide flags' : 'Technical flags'}
-          </Button>
+          <Tip title="Show or hide the raw engine flags behind the active strategy.">
+            <Button size="small" startIcon={<CodeIcon />} onClick={() => setShowFlags((v) => !v)}>
+              {showFlags ? 'Hide flags' : 'Technical flags'}
+            </Button>
+          </Tip>
         }
       >
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
@@ -246,14 +277,16 @@ export default function Dashboard() {
             {activePreset ? activePreset.name : describeStrategy(s.strategy)}
           </Typography>
           {stubbornCount > 0 && (
-            <Chip
-              size="small"
-              color="info"
-              variant="outlined"
-              clickable
-              label={`+ ${stubbornCount} stubborn ${stubbornCount === 1 ? 'site' : 'sites'} (multi-profile)`}
-              onClick={() => (window.location.hash = 'settings')}
-            />
+            <Tip title="Click to manage the Stubborn sites list and strategy in Settings.">
+              <Chip
+                size="small"
+                color="info"
+                variant="outlined"
+                clickable
+                label={`+ ${stubbornCount} stubborn ${stubbornCount === 1 ? 'site' : 'sites'} (multi-profile)`}
+                onClick={() => (window.location.hash = 'settings')}
+              />
+            </Tip>
           )}
         </Stack>
         {stubbornCount > 0 && stubbornStrat && (
@@ -298,10 +331,13 @@ export default function Dashboard() {
   )
 }
 
-function Row({ k, v }: { k: string; v: React.ReactNode }) {
+function Row({ k, v, tip }: { k: string; v: React.ReactNode; tip?: string }) {
   return (
     <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 2 }}>
-      <Typography color="text.secondary">{k}</Typography>
+      <Typography color="text.secondary" sx={{ display: 'inline-flex', alignItems: 'center' }}>
+        {k}
+        {tip && <HelpTip title={tip} />}
+      </Typography>
       <Typography component="div" sx={{ fontWeight: 500, textAlign: 'right' }}>
         {v}
       </Typography>

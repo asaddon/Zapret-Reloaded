@@ -16,7 +16,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMoreRounded'
 import ExpandLessIcon from '@mui/icons-material/ExpandLessRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, DetectorState, DiagResult, SiteDetectResult } from '../api'
-import { Mono, Section, toast } from '../components'
+import { HelpTip, Mono, Section, Tip, toast } from '../components'
 
 const SAMPLE = 'pornhub.com paradisehill.cc xvideos.com google.com cloudflare.com github.com'
 
@@ -233,8 +233,8 @@ export default function Detector() {
     <Stack spacing={2.5}>
       <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
         <Tabs value={subTab} onChange={(_, v) => setSubTab(v)} variant="scrollable">
-          <Tab label="Batch Detector" />
-          <Tab label="Deep Diagnostic" />
+          <Tab label={<Tip title="Test up to 20 sites side-by-side (Direct vs Zapret-Reloaded) with DNS checks."><span>Batch Detector</span></Tip>} />
+          <Tab label={<Tip title="Inspect one site step-by-step: DNS, per-IP TCP 443, TLS timing, redirects, and Cloudflare IPs."><span>Deep Diagnostic</span></Tip>} />
         </Tabs>
       </Box>
 
@@ -264,21 +264,39 @@ export default function Detector() {
                 useFlexGap
               >
                 <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', alignItems: 'center' }} useFlexGap>
-                  <Button size="small" variant="text" onClick={() => setDomains(SAMPLE)} disabled={!!d?.running}>
-                    Fill sample
-                  </Button>
+                  <Tip title="Fills a mix of commonly blocked and normal control sites.">
+                    <Box component="span" sx={{ display: 'inline-flex' }}>
+                      <Button size="small" variant="text" onClick={() => setDomains(SAMPLE)} disabled={!!d?.running}>
+                        Fill sample
+                      </Button>
+                    </Box>
+                  </Tip>
                   {stubbornEntries.length > 0 && (
-                    <Button size="small" variant="text" onClick={fillStubborn} disabled={!!d?.running}>
-                      From Stubborn
-                    </Button>
+                    <Tip title="Loads all domains from your Stubborn sites list.">
+                      <Box component="span" sx={{ display: 'inline-flex' }}>
+                        <Button size="small" variant="text" onClick={fillStubborn} disabled={!!d?.running}>
+                          From Stubborn
+                        </Button>
+                      </Box>
+                    </Tip>
                   )}
                   <FormControlLabel
                     control={<Switch size="small" checked={checkDns} onChange={(e) => setCheckDns(e.target.checked)} disabled={!!d?.running} />}
-                    label={<Typography variant="body2">Check DNS</Typography>}
+                    label={
+                      <Typography variant="body2" sx={{ display: 'inline-flex', alignItems: 'center' }}>
+                        Check DNS
+                        <HelpTip title="Compares your router's DNS answers against public DoH (1.1.1.1 / Google) to detect fake or poisoned DNS replies." />
+                      </Typography>
+                    }
                   />
                   <FormControlLabel
                     control={<Switch size="small" checked={tryTls12} onChange={(e) => setTryTls12(e.target.checked)} disabled={!!d?.running} />}
-                    label={<Typography variant="body2">Try TLS 1.2</Typography>}
+                    label={
+                      <Typography variant="body2" sx={{ display: 'inline-flex', alignItems: 'center' }}>
+                        Try TLS 1.2
+                        <HelpTip title="Automatically retries with TLS 1.2 when TLS 1.3 resets or fails — useful for strict older servers." />
+                      </Typography>
+                    }
                   />
                 </Stack>
                 {d?.running ? (
@@ -286,9 +304,13 @@ export default function Detector() {
                     Stop
                   </Button>
                 ) : (
-                  <Button variant="contained" startIcon={<PlayIcon />} onClick={runBatch} disabled={!domains.trim()}>
-                    Run Detector
-                  </Button>
+                  <Tip title="Tests each site through Zapret-Reloaded and directly (bypassing Zapret) to see what your ISP blocks.">
+                    <Box component="span" sx={{ display: 'inline-flex' }}>
+                      <Button variant="contained" startIcon={<PlayIcon />} onClick={runBatch} disabled={!domains.trim()}>
+                        Run Detector
+                      </Button>
+                    </Box>
+                  </Tip>
                 )}
               </Stack>
 
@@ -313,16 +335,17 @@ export default function Detector() {
             <>
               <Grid container spacing={2}>
                 {[
-                  { label: 'Works', val: sum.works || 0, color: 'success.main' },
-                  { label: 'Fixed by Zapret', val: sum.fixed || 0, color: 'info.main' },
-                  { label: 'Still blocked', val: sum.blocked || 0, color: 'error.main' },
-                  { label: 'Broken / DNS', val: (sum.broken || 0) + (sum.fake_dns || 0), color: 'warning.main' },
+                  { label: 'Works', val: sum.works || 0, color: 'success.main', tip: 'Reachable both directly and through Zapret-Reloaded (not blocked by your ISP).' },
+                  { label: 'Fixed by Zapret', val: sum.fixed || 0, color: 'info.main', tip: 'Blocked directly by your ISP, but unblocked by Zapret-Reloaded.' },
+                  { label: 'Still blocked', val: sum.blocked || 0, color: 'error.main', tip: 'Failed both directly and through Zapret-Reloaded — try Quick Finder or Stubborn sites.' },
+                  { label: 'Broken / DNS', val: (sum.broken || 0) + (sum.fake_dns || 0), color: 'warning.main', tip: 'Either works directly but failed through Zapret, or router DNS returned a fake/stub IP.' },
                 ].map((s) => (
                   <Grid key={s.label} size={{ xs: 6, md: 3 }}>
                     <Card variant="outlined">
                       <CardContent sx={{ py: 2 }}>
-                        <Typography variant="overline" color="text.secondary">
+                        <Typography variant="overline" color="text.secondary" sx={{ display: 'inline-flex', alignItems: 'center' }}>
                           {s.label}
+                          <HelpTip title={s.tip} />
                         </Typography>
                         <Typography variant="h4" sx={{ fontWeight: 700, color: s.val > 0 ? s.color : 'text.primary', fontVariantNumeric: 'tabular-nums' }}>
                           {s.val}
@@ -351,13 +374,17 @@ export default function Detector() {
                   </Box>
                   <Stack direction="row" spacing={1}>
                     {stillBlocked.length > 0 && (
-                      <Button size="small" variant="contained" startIcon={<BoltIcon />} onClick={() => openInQuickFinder(stillBlocked)}>
-                        Fix {stillBlocked.length} in Quick Finder
-                      </Button>
+                      <Tip title="Opens Strategy Quick Finder with the still-blocked sites pre-filled.">
+                        <Button size="small" variant="contained" startIcon={<BoltIcon />} onClick={() => openInQuickFinder(stillBlocked)}>
+                          Fix {stillBlocked.length} in Quick Finder
+                        </Button>
+                      </Tip>
                     )}
-                    <Button size="small" variant="outlined" startIcon={<ContentCopyIcon />} onClick={copyBatchReport}>
-                      Copy report
-                    </Button>
+                    <Tip title="Copies a plain-text summary of all results to your clipboard.">
+                      <Button size="small" variant="outlined" startIcon={<ContentCopyIcon />} onClick={copyBatchReport}>
+                        Copy report
+                      </Button>
+                    </Tip>
                   </Stack>
                 </Stack>
                 <TableContainer>
@@ -365,9 +392,18 @@ export default function Detector() {
                     <TableHead>
                       <TableRow>
                         <TableCell>Site</TableCell>
-                        <TableCell>Direct</TableCell>
-                        <TableCell>Through Zapret</TableCell>
-                        <TableCell>Outcome</TableCell>
+                        <TableCell>
+                          Direct
+                          <HelpTip title="Tested directly from the router, bypassing Zapret-Reloaded." />
+                        </TableCell>
+                        <TableCell>
+                          Through Zapret
+                          <HelpTip title="Tested through your active Zapret-Reloaded strategy (and Stubborn profile if listed)." />
+                        </TableCell>
+                        <TableCell>
+                          Outcome
+                          <HelpTip title="Combined verdict comparing Direct vs Through Zapret and DNS integrity." />
+                        </TableCell>
                         <TableCell>What happened</TableCell>
                         <TableCell align="right">Details</TableCell>
                       </TableRow>
@@ -406,9 +442,11 @@ export default function Detector() {
                               )}
                             </TableCell>
                             <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                              <Button size="small" startIcon={<SearchIcon />} onClick={() => runDiagnose(r.domain)}>
-                                Diagnose
-                              </Button>
+                              <Tip title="Runs a full DNS, TCP, TLS, and redirect diagnostic for this site.">
+                                <Button size="small" startIcon={<SearchIcon />} onClick={() => runDiagnose(r.domain)}>
+                                  Diagnose
+                                </Button>
+                              </Tip>
                             </TableCell>
                           </TableRow>
                         )
@@ -446,15 +484,19 @@ export default function Detector() {
                 disabled={diagBusy}
                 fullWidth
               />
-              <Button
-                type="submit"
-                variant="contained"
-                startIcon={<SearchIcon />}
-                disabled={diagBusy || !diagInput.trim()}
-                sx={{ px: 3, whiteSpace: 'nowrap' }}
-              >
-                {diagBusy ? 'Checking…' : 'Diagnose'}
-              </Button>
+              <Tip title="Runs DNS, TCP 443, TLS handshake, redirect, and Cloudflare edge checks for this site.">
+                <Box component="span" sx={{ display: 'inline-flex' }}>
+                  <Button
+                    type="submit"
+                    variant="contained"
+                    startIcon={<SearchIcon />}
+                    disabled={diagBusy || !diagInput.trim()}
+                    sx={{ px: 3, whiteSpace: 'nowrap' }}
+                  >
+                    {diagBusy ? 'Checking…' : 'Diagnose'}
+                  </Button>
+                </Box>
+              </Tip>
             </Stack>
 
             {diagBusy && (
@@ -501,19 +543,27 @@ export default function Detector() {
                     <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', flexShrink: 0 }} useFlexGap>
                       {diagRes.verdict === 'dpi_block' && (
                         <>
-                          <Button size="small" variant="contained" startIcon={<BoltIcon />} onClick={() => openInQuickFinder([diagRes.domain])}>
-                            Quick Finder
-                          </Button>
-                          {diagRes.profile !== 'stubborn' && (
-                            <Button size="small" variant="outlined" startIcon={<AddIcon />} disabled={addingStub} onClick={() => addToStubborn(diagRes.domain)}>
-                              Stubborn
+                          <Tip title="Opens Strategy Quick Finder pre-filled with this site.">
+                            <Button size="small" variant="contained" startIcon={<BoltIcon />} onClick={() => openInQuickFinder([diagRes.domain])}>
+                              Quick Finder
                             </Button>
+                          </Tip>
+                          {diagRes.profile !== 'stubborn' && (
+                            <Tip title="Adds this site to Stubborn sites so it uses the heavier window-shrink strategy.">
+                              <Box component="span" sx={{ display: 'inline-flex' }}>
+                                <Button size="small" variant="outlined" startIcon={<AddIcon />} disabled={addingStub} onClick={() => addToStubborn(diagRes.domain)}>
+                                  Stubborn
+                                </Button>
+                              </Box>
+                            </Tip>
                           )}
                         </>
                       )}
-                      <Button size="small" variant="outlined" startIcon={<ContentCopyIcon />} onClick={() => copyText(diagRes.rawSummary, 'Diagnostic report copied')}>
-                        Copy report
-                      </Button>
+                      <Tip title="Copies the full technical diagnostic summary to your clipboard.">
+                        <Button size="small" variant="outlined" startIcon={<ContentCopyIcon />} onClick={() => copyText(diagRes.rawSummary, 'Diagnostic report copied')}>
+                          Copy report
+                        </Button>
+                      </Tip>
                     </Stack>
                   </Stack>
 
@@ -547,8 +597,9 @@ export default function Detector() {
                   <Card variant="outlined" sx={{ height: '100%' }}>
                     <CardContent>
                       <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
-                        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                        <Typography variant="subtitle2" sx={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center' }}>
                           1. DNS Resolution
+                          <HelpTip title="Compares your router's local DNS reply against encrypted public DoH (1.1.1.1 / Google)." />
                         </Typography>
                         <Chip size="small" color={dnsStatusMeta(diagRes.dnsStatus).color} label={dnsStatusMeta(diagRes.dnsStatus).label} />
                       </Stack>
@@ -578,8 +629,9 @@ export default function Detector() {
                 <Grid size={{ xs: 12, md: 4 }}>
                   <Card variant="outlined" sx={{ height: '100%' }}>
                     <CardContent>
-                      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5 }}>
+                      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5, display: 'inline-flex', alignItems: 'center' }}>
                         2. TCP Port 443
+                        <HelpTip title="Tests whether each resolved IP accepts a raw TCP handshake on port 443 (detects IP-level blocks)." />
                       </Typography>
                       {(diagRes.ips || []).length === 0 ? (
                         <Typography variant="body2" color="text.secondary">
@@ -611,8 +663,9 @@ export default function Detector() {
                 <Grid size={{ xs: 12, md: 4 }}>
                   <Card variant="outlined" sx={{ height: '100%' }}>
                     <CardContent>
-                      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5 }}>
+                      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5, display: 'inline-flex', alignItems: 'center' }}>
                         3. HTTPS & TLS
+                        <HelpTip title="Measures TLS handshake timing, follows redirects to the final landing page, and detects Cloudflare challenges." />
                       </Typography>
                       {!diagRes.https ? (
                         <Typography variant="body2" color="text.secondary">

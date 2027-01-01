@@ -5,14 +5,14 @@ import RefreshIcon from '@mui/icons-material/RefreshRounded'
 import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, describeStrategy, explainStrategy } from '../api'
-import { Section, toast } from '../components'
+import { HelpTip, Section, Tip, toast } from '../components'
 
 const fields = [
-  { key: 'PORTS_TCP', label: 'TCP ports', help: 'Comma separated, e.g. 80,443' },
-  { key: 'PKT_OUT', label: 'Outgoing packets per connection', help: 'How many first packets are processed' },
-  { key: 'PKT_IN', label: 'Incoming packets per connection', help: 'Replies processed' },
-  { key: 'WAN_IF', label: 'WAN interface', help: 'Empty = detect automatically (ppp0 for PPPoE)' },
-  { key: 'SCOPE_IP', label: 'Test mode: only this IP', help: 'Empty = whole network. Set a LAN client IP to try changes safely' },
+  { key: 'PORTS_TCP', label: 'TCP ports', help: 'Comma separated, e.g. 80,443', tip: 'Only traffic to these destination TCP ports is queued to Zapret-Reloaded. Keep 80,443 for normal web browsing.' },
+  { key: 'PKT_OUT', label: 'Outgoing packets per connection', help: 'How many first packets are processed', tip: 'Number of initial client packets inspected per connection (auto-bumped to 16 when Autohostlist is on so failures can be detected).' },
+  { key: 'PKT_IN', label: 'Incoming packets per connection', help: 'Replies processed', tip: 'Number of initial server reply packets inspected for window-shrink fixes and failure detection.' },
+  { key: 'WAN_IF', label: 'WAN interface', help: 'Empty = detect automatically (ppp0 for PPPoE)', tip: 'Leave blank to auto-detect your active internet interface. Override only if you have a custom multi-WAN setup.' },
+  { key: 'SCOPE_IP', label: 'Test mode: only this IP', help: 'Empty = whole network. Set a LAN client IP to try changes safely', tip: 'Enter a single device IP (e.g. 10.1.1.50) to limit DPI bypass to just that device while testing.' },
 ]
 
 export default function Settings() {
@@ -140,14 +140,24 @@ export default function Settings() {
     <Stack spacing={3}>
       <FormControlLabel
         control={<Switch checked={restart} onChange={(e) => setRestart(e.target.checked)} />}
-        label="Restart Zapret-Reloaded after saving"
+        label={
+          <span>
+            Restart Zapret-Reloaded after saving
+            <HelpTip title="Applies firewall and list changes immediately. Turn off if you want to edit several sections before restarting once." />
+          </span>
+        }
       />
       <Section title="Firewall" subtitle="Which traffic is sent to Zapret-Reloaded">
         <Grid container spacing={2}>
           {fields.map((f) => (
             <Grid key={f.key} size={{ xs: 12, sm: 6 }}>
               <TextField
-                label={f.label}
+                label={
+                  <span>
+                    {f.label}
+                    <HelpTip title={f.tip} />
+                  </span>
+                }
                 helperText={f.help}
                 value={vals[f.key] ?? ''}
                 onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })}
@@ -165,7 +175,12 @@ export default function Settings() {
                 onChange={(e) => setVals({ ...vals, BLOCK_QUIC: e.target.checked ? '1' : '0' })}
               />
             }
-            label="Block QUIC (UDP 443)"
+            label={
+              <span>
+                Block QUIC (UDP 443)
+                <HelpTip title="Forces browsers from HTTP/3 (UDP 443) back to TCP 443 so Zapret-Reloaded can process them. Scoped to LAN-to-WAN only, so router VPNs/WireGuard are safe." />
+              </span>
+            }
           />
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 5.5, mt: -0.5 }}>
             Rejects LAN-to-WAN UDP 443 so browsers fall back to TCP 443 through Zapret-Reloaded (router VPNs/WireGuard are unaffected; avoid if a LAN device runs a VPN on UDP 443).
@@ -179,7 +194,12 @@ export default function Settings() {
                 onChange={(e) => setVals({ ...vals, AUTO_HOSTLIST: e.target.checked ? '1' : '0' })}
               />
             }
-            label="Autohostlist mode (only bypass blocked sites)"
+            label={
+              <span>
+                Autohostlist mode (only bypass blocked sites)
+                <HelpTip title="Leaves unblocked sites completely untouched and learns blocked domains automatically after 2 quick resets/stalls." />
+              </span>
+            }
           />
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 5.5, mt: -0.5 }}>
             Off (recommended): bypasses all web traffic with zero first-load delay. On: leaves normal sites untouched and auto-learns blocked domains after 2 quick failures (queues 16 packets; pair with Block QUIC for best results).
@@ -200,9 +220,11 @@ export default function Settings() {
           </>
         }
         action={
-          <Button size="small" startIcon={<CodeIcon />} onClick={() => setShowStubFlags((v) => !v)}>
-            {showStubFlags ? 'Hide flags' : 'Strategy flags'}
-          </Button>
+          <Tip title="Show or edit the raw strategy flags used only for Stubborn sites.">
+            <Button size="small" startIcon={<CodeIcon />} onClick={() => setShowStubFlags((v) => !v)}>
+              {showStubFlags ? 'Hide flags' : 'Strategy flags'}
+            </Button>
+          </Tip>
         }
       >
         <TextField
@@ -243,9 +265,13 @@ export default function Settings() {
           </Stack>
         </Collapse>
         <Stack direction="row" spacing={2} sx={{ mt: 2, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
-          <Button variant="contained" disabled={busy || !stubDirty} onClick={saveStubborn}>
-            Save stubborn list
-          </Button>
+          <Tip title="Saves the Stubborn sites list and strategy flags (URLs are cleaned to domains automatically).">
+            <Box component="span" sx={{ display: 'inline-flex' }}>
+              <Button variant="contained" disabled={busy || !stubDirty} onClick={saveStubborn}>
+                Save stubborn list
+              </Button>
+            </Box>
+          </Tip>
           <Typography variant="body2" color="text.secondary">
             {stubEntries > 0
               ? `${stubEntries} ${stubEntries === 1 ? 'entry' : 'entries'} · multi-profile active`
@@ -264,12 +290,18 @@ export default function Settings() {
           }
           action={
             <Stack direction="row" spacing={1}>
-              <Button size="small" color="inherit" startIcon={<DeleteIcon />} disabled={busy || !autoEntries} onClick={() => saveAutoList('')}>
-                Clear all
-              </Button>
-              <Button size="small" startIcon={<RefreshIcon />} onClick={() => autoList.refetch()}>
-                Refresh
-              </Button>
+              <Tip title="Removes all auto-learned domains immediately (live-reloaded without restarting).">
+                <Box component="span" sx={{ display: 'inline-flex' }}>
+                  <Button size="small" color="inherit" startIcon={<DeleteIcon />} disabled={busy || !autoEntries} onClick={() => saveAutoList('')}>
+                    Clear all
+                  </Button>
+                </Box>
+              </Tip>
+              <Tip title="Reloads the learned list from disk to see newly captured domains.">
+                <Button size="small" startIcon={<RefreshIcon />} onClick={() => autoList.refetch()}>
+                  Refresh
+                </Button>
+              </Tip>
             </Stack>
           }
         >
@@ -284,9 +316,13 @@ export default function Settings() {
             slotProps={{ input: { sx: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 13 } } }}
           />
           <Stack direction="row" spacing={2} sx={{ mt: 2, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
-            <Button variant="contained" disabled={busy || autoText === (autoList.data?.content ?? '')} onClick={() => saveAutoList(autoText)}>
-              Save learned list
-            </Button>
+            <Tip title="Saves edits directly to hosts-auto.txt — takes effect immediately without restarting.">
+              <Box component="span" sx={{ display: 'inline-flex' }}>
+                <Button variant="contained" disabled={busy || autoText === (autoList.data?.content ?? '')} onClick={() => saveAutoList(autoText)}>
+                  Save learned list
+                </Button>
+              </Box>
+            </Tip>
             <Typography variant="body2" color="text.secondary">
               {autoEntries} {autoEntries === 1 ? 'domain' : 'domains'} learned
             </Typography>
@@ -306,9 +342,13 @@ export default function Settings() {
           slotProps={{ input: { sx: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 13 } } }}
         />
         <Stack direction="row" spacing={2} sx={{ mt: 2, alignItems: 'center' }}>
-          <Button variant="contained" disabled={busy || hostText === (hosts.data?.content ?? '')} onClick={saveHosts}>
-            Save list
-          </Button>
+          <Tip title="Saves domains that Zapret-Reloaded will always leave completely untouched.">
+            <Box component="span" sx={{ display: 'inline-flex' }}>
+              <Button variant="contained" disabled={busy || hostText === (hosts.data?.content ?? '')} onClick={saveHosts}>
+                Save list
+              </Button>
+            </Box>
+          </Tip>
           <Typography variant="body2" color="text.secondary">
             {hostText.split('\n').filter((l) => l.trim()).length} entries
           </Typography>

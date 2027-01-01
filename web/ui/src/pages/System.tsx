@@ -3,7 +3,7 @@ import { Alert, Box, Button, Chip, LinearProgress, Stack, TextField, Typography 
 import UpdateIcon from '@mui/icons-material/SystemUpdateAltRounded'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, Status } from '../api'
-import { LogBox, Section, toast } from '../components'
+import { LogBox, Section, Tip, toast } from '../components'
 
 interface UpdateState {
   installed: string
@@ -58,22 +58,30 @@ export default function System() {
           <Stack spacing={2}>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }} useFlexGap>
               <Typography>Installed</Typography>
-              <Chip label={u.installed || 'unknown'} />
+              <Tip title="Release currently installed on this router.">
+                <Chip label={u.installed || 'unknown'} />
+              </Tip>
               {u.latest && (
                 <>
                   <Typography>Latest</Typography>
-                  <Chip label={u.latest} color={hasUpdate ? 'warning' : 'success'} />
+                  <Tip title="Newest release published on GitHub for Zapret-Reloaded.">
+                    <Chip label={u.latest} color={hasUpdate ? 'warning' : 'success'} />
+                  </Tip>
                 </>
               )}
               <Box sx={{ flex: 1 }} />
-              <Button
-                variant={hasUpdate ? 'contained' : 'outlined'}
-                startIcon={<UpdateIcon />}
-                disabled={u.running || !hasUpdate}
-                onClick={update}
-              >
-                {u.running ? 'Updating…' : hasUpdate ? `Update to ${u.latest}` : 'Up to date'}
-              </Button>
+              <Tip title={hasUpdate ? 'Downloads and installs the new release while keeping your config and lists.' : 'You are already running the latest published release.'}>
+                <Box component="span" sx={{ display: 'inline-flex' }}>
+                  <Button
+                    variant={hasUpdate ? 'contained' : 'outlined'}
+                    startIcon={<UpdateIcon />}
+                    disabled={u.running || !hasUpdate}
+                    onClick={update}
+                  >
+                    {u.running ? 'Updating…' : hasUpdate ? `Update to ${u.latest}` : 'Up to date'}
+                  </Button>
+                </Box>
+              </Tip>
             </Stack>
             {u.error && <Alert severity="warning">{u.error}</Alert>}
             {u.running && <LinearProgress />}
