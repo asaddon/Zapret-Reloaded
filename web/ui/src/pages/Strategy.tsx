@@ -473,7 +473,7 @@ export default function Strategy() {
     return winner?.key ?? null
   }, [deepRows])
 
-  const blockedBaseline = q?.baseline?.filter((b) => !b.ok) || []
+  const blockedBaseline = useMemo(() => q?.baseline?.filter((b) => !b.ok) || [], [q?.baseline])
   const existingStubbornSet = useMemo(() => {
     const set = new Set<string>()
     ;(stubborn.data?.content || '')
@@ -483,12 +483,30 @@ export default function Strategy() {
       .forEach((l) => set.add(l))
     return set
   }, [stubborn.data?.content])
+  const stubbornOnlyDomains = useMemo(() => {
+    const stdUnblocked = new Set<string>()
+    for (const p of standardRows) {
+      if (!p.scan || p.scan.breaksNormal) continue
+      for (const r of p.scan.results || []) {
+        if (r.ok) stdUnblocked.add(r.domain.toLowerCase())
+      }
+    }
+    const stubUnblocked = new Set<string>()
+    for (const p of stubbornRows) {
+      if (!p.scan || p.scan.breaksNormal) continue
+      for (const r of p.scan.results || []) {
+        if (r.ok) stubUnblocked.add(r.domain.toLowerCase())
+      }
+    }
+    return blockedBaseline
+      .map((b) => b.domain)
+      .filter((d) => !stdUnblocked.has(d.toLowerCase()) && stubUnblocked.has(d.toLowerCase()))
+  }, [blockedBaseline, standardRows, stubbornRows])
   const missingStubborn = useMemo(
-    () => blockedBaseline.map((b) => b.domain).filter((d) => !existingStubbornSet.has(d.toLowerCase())),
-    [blockedBaseline, existingStubbornSet],
+    () => stubbornOnlyDomains.filter((d) => !existingStubbornSet.has(d.toLowerCase())),
+    [stubbornOnlyDomains, existingStubbornSet],
   )
-  const showStubbornShortcut =
-    !q?.running && !!q?.results?.length && blockedBaseline.length > 0 && !stdAllPassed && stubbornWorkedCount > 0
+  const showStubbornShortcut = !q?.running && stubbornOnlyDomains.length > 0
 
   const startQuickScan = async () => {
     try {
@@ -983,11 +1001,29 @@ export default function Strategy() {
                       disabled={addingStubborn || missingStubborn.length === 0}
                       onClick={addBlockedToStubborn}
                     >
-                      {missingStubborn.length === 0 ? 'In Stubborn sites' : 'Add to Stubborn sites'}
+                      {missingStubborn.length === 0
+                        ? 'In Stubborn sites'
+                        : missingStubborn.length === 1
+                          ? `Add ${missingStubborn[0]}`
+                          : `Add ${missingStubborn.length} to Stubborn`}
                     </Button>
                   }
                 >
-                  Only stubborn presets unblocked <strong>{blockedBaseline.map((b) => b.domain).join(', ')}</strong>. Keep your fast main strategy and route just {blockedBaseline.length === 1 ? 'this site' : 'these sites'} through multi-profile.
+                  {missingStubborn.length === 0 ? (
+                    <>
+                      Only stubborn presets unblocked <strong>{stubbornOnlyDomains.join(', ')}</strong> — already in your Stubborn sites list.
+                    </>
+                  ) : missingStubborn.length === stubbornOnlyDomains.length ? (
+                    <>
+                      Only stubborn presets unblocked <strong>{stubbornOnlyDomains.join(', ')}</strong>. Keep your fast main strategy and route just{' '}
+                      {stubbornOnlyDomains.length === 1 ? 'this site' : 'these sites'} through Stubborn sites.
+                    </>
+                  ) : (
+                    <>
+                      Only stubborn presets unblocked <strong>{stubbornOnlyDomains.join(', ')}</strong>. Add{' '}
+                      <strong>{missingStubborn.join(', ')}</strong> to Stubborn sites (others already listed).
+                    </>
+                  )}
                 </Alert>
               )}
 
